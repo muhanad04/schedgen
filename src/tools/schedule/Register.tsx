@@ -2,13 +2,14 @@ import { createSignal, For, Show } from 'solid-js';
 import { examWarnings } from '../../lib/generate.ts';
 import { Icon } from '../../ui/Icon.tsx';
 import { formatDate, t } from '../../ui/i18n.ts';
+import { Menu } from '../../ui/Menu.tsx';
 import { type Timetable, tone, useNames } from './context.ts';
 import { clock } from './model.ts';
 
 /** Exam days that need attention: orange for one day, red for the same time. */
 export function ExamWarnings(props: { chosen: Timetable }) {
   return (
-    <For each={examWarnings(props.chosen.map((option) => option.exam))}>
+    <For each={examWarnings(props.chosen.map((option) => option.exams))}>
       {(warning) => (
         <p class={`warning ${warning.level}`}>
           <Icon name="alert" />
@@ -29,10 +30,14 @@ export function Register(props: {
   chosen: Timetable;
   onPick: (slot: number, trigger: HTMLElement) => void;
   onLit: (slot?: number) => void;
+  /** How many timetables can be exported, and whether that is all there are. */
+  count: number;
+  complete: boolean;
+  onExport: (count: number) => void;
 }) {
   const names = useNames();
-  const level = (slot: number) =>
-    examWarnings(props.chosen.map((option) => option.exam)).find((w) => w.at.includes(slot))?.level ?? '';
+  const level = (slot: number, date: number) =>
+    examWarnings(props.chosen.map((option) => option.exams)).find((w) => w.date === date && w.at.includes(slot))?.level ?? '';
   const [copied, setCopied] = createSignal(false);
   const copy = async () => {
     try {
@@ -61,14 +66,14 @@ export function Register(props: {
                   <button onClick={(e) => props.onPick(slot, e.currentTarget)}>
                     <span class="lines">
                       <b>{option().code}</b>
-                      <span>{names.teachers(option().sections[0][1]) || names.title(option().course)}</span>
-                      <Show when={option().exam || undefined} fallback={<span>{t().noExam}</span>}>
+                      <span>{names.teachers(option().sections[0][1]) || t().noTeacher}</span>
+                      <For each={option().exams} fallback={<span>{t().noExam}</span>}>
                         {(exam) => (
-                          <span class={`exam ${level(slot)}`}>
-                            {t().exam} {formatDate(exam()[0], { day: 'numeric', month: 'short' })} <bdi dir="ltr">{clock(exam()[1])}</bdi>
+                          <span class={`exam ${level(slot, exam[0])}`}>
+                            {t().exam} {formatDate(exam[0], { day: 'numeric', month: 'short' })} <bdi dir="ltr">{clock(exam[1])}</bdi>
                           </span>
                         )}
-                      </Show>
+                      </For>
                     </span>
                     <Icon name="right" flip />
                   </button>
@@ -78,10 +83,16 @@ export function Register(props: {
           )}
         </For>
       </ul>
-      <button class="primary" onClick={copy}>
-        <Icon name={copied() ? 'tick' : 'copy'} />
-        <span aria-live="polite">{copied() ? t().copied : t().copy}</span>
-      </button>
+      <div class="actions">
+        <button class="primary" onClick={copy}>
+          <Icon name={copied() ? 'tick' : 'copy'} />
+          <span aria-live="polite">{copied() ? t().copied : t().copy}</span>
+        </button>
+        <Menu label={t().exportPdf} action={t().exportPdf} onChange={props.onExport}
+          options={[[1, t().thisOne],
+            ...(props.count > 10 ? [[10, t().first('10')] as [number, string]] : []),
+            ...(props.count > 1 ? [[props.count, (props.complete ? t().every : t().first)(props.count.toLocaleString('en'))] as [number, string]] : [])]} />
+      </div>
     </section>
   );
 }
@@ -92,7 +103,7 @@ const asDate = (time: number) => Number(new Date(time).toISOString().slice(0, 10
 
 /** The weeks that hold the exams, as a small calendar. The list above says the same in words. */
 export function ExamCalendar(props: { chosen: Timetable }) {
-  const exams = () => props.chosen.flatMap((o, slot) => (o.exam ? [{ slot, date: o.exam[0] }] : []));
+  const exams = () => props.chosen.flatMap((o, slot) => o.exams.map((exam) => ({ slot, date: exam[0] })));
   const cells = () => {
     const all = exams().map((e) => asTime(e.date));
     const [first, last] = [Math.min(...all), Math.max(...all)];
@@ -105,7 +116,7 @@ export function ExamCalendar(props: { chosen: Timetable }) {
     return [...new Set([months[0], months.at(-1)])].join(' – ');
   };
   const level = (date: number) =>
-    examWarnings(props.chosen.map((o) => o.exam)).find((w) => w.date === date)?.level ?? '';
+    examWarnings(props.chosen.map((o) => o.exams)).find((w) => w.date === date)?.level ?? '';
 
   return (
     <Show when={exams().length}>

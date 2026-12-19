@@ -1,35 +1,40 @@
 # schedgen
 
-Clash-free timetables for Sultan Qaboos University students, in Arabic and English.
-A static website with no backend. Not an official university service.
+Clash-free timetables for Sultan Qaboos University students, in English and Arabic.
 
-| Tool | Status |
-| --- | --- |
-| Schedule generator | Working |
-| Empty room finder | Later |
+**[Open schedgen](https://muhanad04.github.io/schedgen/)**
 
-## Develop
+![A week of classes, the sections to register and every other timetable that fits](docs/screenshot.png)
+
+- Pick your courses and see every timetable that fits.
+- Undecided? Put up to five courses in one slot with **Or**.
+- Choose sections, days off and your earliest class.
+- Get warned when exams share a day or a time.
+- Copy the section numbers, or export one timetable or all of them to PDF.
+
+English and Translation students can choose their degree plan to see which electives count.
+
+Not an official SQU service. The data is a dated copy of the public SIS timetable, so check SIS
+before you register. Your choices stay in your browser.
+
+## Run it
 
 Needs Node 24+ and Python 3.11+.
 
 ```sh
 npm install
-npm run dev        # local site with live reload
-npm run check      # typecheck, tests and production build
-npm run screens    # drive the built site in headless Chrome or Edge, screenshots in .screens/
+npm run dev        # local site
+npm run check      # types, tests and build
+npm run screens    # drive the built site in Chrome or Edge
 ```
 
 ## Update the timetable
 
 ```sh
 pip install -r pipeline/requirements.txt
-npm run refresh -- 2026/2027 Fall      # about 17 minutes; SIS is slow
+npm run refresh -- 2026/2027 Spring    # about 10 minutes
 ```
 
-Commit `public/data/` and push. GitHub Actions checks the project and publishes it.
+Commit `public/data/` and push to `main`. GitHub Actions checks the project and publishes it.
 
-## Publish for the first time
-
-In the GitHub repository, set **Settings → Pages → Source** to **GitHub Actions**, then push `main`.
-
-Contributors and coding agents: start with [AGENTS.md](AGENTS.md).
+Built with Solid, TypeScript and plain CSS. To contribute, start with [AGENTS.md](AGENTS.md).

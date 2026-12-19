@@ -1,5 +1,5 @@
 // Plain helpers for the schedule generator: no DOM, no Solid.
-import type { Meeting, Schedule, Section } from '../../lib/data.ts';
+import type { Course, Meeting, Schedule, Section } from '../../lib/data.ts';
 import type { Option, Preferences } from '../../lib/generate.ts';
 
 export type Sort = 'best' | 'fewest' | 'late' | 'gaps';
@@ -16,6 +16,31 @@ export const isOnline = (data: Schedule, meeting: Meeting) => data.rooms[meeting
 
 export const clock = (minutes: number) =>
   `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+
+/** SIS shouts some names: "SARA AL-SHEYADI" reads better as "Sara Al-Sheyadi". Mixed case is kept. */
+export const calm = (name: string) =>
+  name.replace(/(\p{L}-)\s+(?=\p{L})/gu, '$1').replace(/[\p{L}'’-]+/gu, (word) => (word.length > 1 && word === word.toUpperCase()
+    ? word.toLowerCase().replace(/(^|[-'’])\p{L}/gu, (start) => start.toUpperCase()) : word));
+
+const titles = /^(dr|prof|professor|mr|mrs|ms|miss|eng|د|أ|ا|م|أد|دكتور|دكتوره|دكتورة|الدكتور|الدكتورة|أستاذ|الأستاذ|الأستاذة|المهندس|المهندسة)$/i;
+/** Words that belong to the one after them: "Al Kindi", "Abdul Aziz", "آل سعيد". */
+const joins = /^(al|el|abd|abdul|abdel|abu|abo|bu|bin|ben|bint|ibn|mc|mac|van|von|der|de|la|di|ال|آل|عبد|أبو|ابو|بو|أم|بن|ابن|بنت|بيت)-?$/i;
+/** And to the one before: "نور الدين". */
+const follows = /^(الدين|العابدين|الله|eddin|eddine|uddin)$/i;
+
+/** First and last name, without titles and initials: "Dr. OMAR ABDUL AZIZ AL KINDI" is "Omar Al Kindi". */
+export function shortName(name: string): string {
+  const words = calm(name).replace(/\([^)]*\)/g, ' ').split(/\s+/).filter((word) => /\p{L}/u.test(word));
+  while (words.length > 1 && titles.test(words[0].replace(/\./g, ''))) words.shift();
+  const full = words.filter((word) => word.replace(/\./g, '').length > 1);
+  if (full.length < 2) return words.join(' ');
+  let first = 1;
+  while (first < full.length && (joins.test(full[first - 1]) || follows.test(full[first]))) first++;
+  let last = full.length - 1;
+  if (follows.test(full[last])) last--;
+  while (last > first && joins.test(full[last - 1])) last--;
+  return [...full.slice(0, first), ...full.slice(Math.max(first, last))].join(' ');
+}
 
 /** Minutes as hours with one decimal at most: 80 is 1.3. */
 export const inHours = (minutes: number) => Math.round(minutes / 6) / 10;
@@ -37,17 +62,19 @@ export function stats(chosen: Option[], online: (meeting: Meeting) => boolean) {
   return { days, gap, start };
 }
 
-/** How well a course answers a search: 0 is no match, higher is better. Codes come before titles. */
-export function rank(query: string, code: string, title: string): number {
-  const text = query.trim().toLowerCase();
-  const joined = text.replace(/\s/g, '');
-  if (!joined) return 0;
-  const at = code.toLowerCase().indexOf(joined);
-  if (at === 0) return 4;
-  if (at > 0) return 3;
-  const name = title.toLowerCase();
-  if (name.startsWith(text) || name.includes(` ${text}`)) return 2;
-  return name.includes(text) ? 1 : 0;
+/** Credits of a timetable. It holds one option per slot, so unused alternatives never count. */
+export const credits = (chosen: Option[], courses: Course[]) =>
+  chosen.reduce((sum, option) => sum + courses[option.course][2], 0);
+
+/** The part of the week to draw: first hour, how many, and which days. Weekends only when used. */
+export function frame(chosen: Option[]) {
+  const meetings = chosen.flatMap((option) => option.meetings);
+  const from = Math.min(8, ...meetings.map((m) => Math.floor(m[1] / 60)));
+  return {
+    from,
+    hours: Math.max(17, ...meetings.map((m) => Math.ceil(m[2] / 60))) - from,
+    days: [0, 1, 2, 3, 4, ...[5, 6].filter((day) => meetings.some((m) => m[0] === day))],
+  };
 }
 
 /** The same choice with another of its sections named first, and that section's rooms. */

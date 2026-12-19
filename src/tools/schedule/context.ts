@@ -6,6 +6,8 @@ export interface Names {
   code: (course: number) => string;
   title: (course: number) => string;
   teachers: (ids: number[]) => string;
+  /** First and last name of the first instructor, and how many more. Empty if not announced. */
+  teacher: (ids: number[]) => string;
   place: (meeting: Meeting) => string;
 }
 
@@ -16,7 +18,7 @@ export const NamesContext = createContext<Names>();
 export const useNames = () => useContext(NamesContext)!;
 
 // Neighbours in this list stay far apart on the colour wheel.
-const hues = [258, 152, 88, 358, 305, 205, 42, 122];
+const hues = [258, 152, 88, 358, 305, 205, 42, 122, 332, 180];
 
 /** The colour of the nth picked course. Use with the `tone` class. */
 export const tone = (index: number) => ({ '--h': hues[index % hues.length] });

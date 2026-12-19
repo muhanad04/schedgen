@@ -3,8 +3,15 @@ import type { Meeting } from '../../lib/data.ts';
 import { Icon } from '../../ui/Icon.tsx';
 import { t } from '../../ui/i18n.ts';
 import { type Timetable, tone, useNames } from './context.ts';
-import { clock, inHours } from './model.ts';
+import { clock, frame } from './model.ts';
 import type { FilterState } from './Preferences.tsx';
+
+interface Block {
+  slot: number;
+  course: number;
+  m: Meeting;
+  teachers: number[];
+}
 
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -19,24 +26,25 @@ export function Week(props: {
 }) {
   const names = useNames();
   const meetings = () => props.chosen.flatMap((o) => o.meetings);
-  const from = () => Math.min(8, ...meetings().map((m) => Math.floor(m[1] / 60)));
-  const hours = () => Math.max(17, ...meetings().map((m) => Math.ceil(m[2] / 60))) - from();
-  const days = () => [0, 1, 2, 3, 4, ...[5, 6].filter((d) => meetings().some((m) => m[0] === d))];
+  const shape = createMemo(() => frame(props.chosen));
+  const from = () => shape().from;
+  const hours = () => shape().hours;
+  const days = () => shape().days;
   const down = (minutes: number) => ((minutes / 60 - from()) / hours()) * 100;
   const across = (day: number) => (days().indexOf(day) / days().length) * 100;
-  const busy = (day: number) => meetings().reduce((sum, m) => sum + (m[0] === day ? m[2] - m[1] : 0), 0);
+  const busy = (day: number) => meetings().some((m) => m[0] === day);
 
   // One entry per class, under a key that survives a change of timetable.
   const classes = createMemo(() => {
-    const all = new Map<string, { slot: number; course: number; m: Meeting }>();
+    const all = new Map<string, Block>();
     props.chosen.forEach((option, slot) =>
       [...option.meetings].sort((a, b) => a[0] - b[0] || a[1] - b[1])
-        .forEach((m, i) => all.set(`${option.code} ${i}`, { slot, course: option.course, m })));
+        .forEach((m, i) => all.set(`${option.code} ${i}`, { slot, course: option.course, m, teachers: option.sections[0][1] })));
     return all;
   });
 
   const block = (key: string) => {
-    const it = createMemo<{ slot: number; course: number; m: Meeting }>((last) => classes().get(key) ?? last!);
+    const it = createMemo<Block>((last) => classes().get(key) ?? last!);
     let element!: HTMLButtonElement;
     createEffect(on(() => `${it().m[0]} ${it().m[1]}`, () => {
       if (!still.matches) element.animate([{ filter: 'blur(0)' }, { filter: 'blur(5px)', offset: 0.35 }, { filter: 'blur(0)' }], 420);
@@ -51,9 +59,9 @@ export function Week(props: {
           width: `calc(${100 / days().length}% - 1px)`,
         }}
         onClick={() => props.onPick?.(it().slot, element)}>
-        <b>{key.split(' ')[0]}</b>
+        <span class="head"><b>{key.split(' ')[0]}</b> <span>{names.place(it().m)}</span></span>
         <span><bdi dir="ltr">{clock(it().m[1])}–{clock(it().m[2])}</bdi></span>
-        <span>{names.place(it().m)}</span>
+        <span class="teacher">{names.teacher(it().teachers)}</span>
         <span class="title">{names.title(it().course)}</span>
         <Show when={props.locked?.(it().slot)}><Icon name="lock" /></Show>
       </button>
@@ -65,12 +73,7 @@ export function Week(props: {
       <div class="days">
         <For each={days()}>
           {(d) => (
-            <div classList={{ clear: !busy(d) }}>
-              <b>{t().day[d]}</b>
-              <Show when={props.chosen.length}>
-                <span>{busy(d) ? `${inHours(busy(d))} ${t().hours}` : t().free}</span>
-              </Show>
-            </div>
+            <b classList={{ clear: props.chosen.length > 0 && !busy(d) }}>{t().day[d]}</b>
           )}
         </For>
       </div>

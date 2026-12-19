@@ -16,7 +16,7 @@ from pathlib import Path
 
 DAYS = ("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")
 POSTGRADUATE, ELECTIVE, REQUIREMENT = 1, 2, 4
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 
 # field -> (English header, Arabic header)
 COLUMNS = {
@@ -71,14 +71,18 @@ def minutes(value: object) -> int:
     return int(match[1]) * 60 + int(match[2])
 
 
-def exam(value: object) -> list[int] | int:
-    """'27/12/2026 SUN 11:30:00 - 14:30:00' -> [20261227, 690, 870]; 0 if none."""
-    if not text(value):
-        return 0
+def exam(value: object) -> list[int]:
+    """'27/12/2026 SUN 11:30:00 - 14:30:00' -> [20261227, 690, 870]."""
     match = re.fullmatch(r"(\d\d)/(\d\d)/(\d{4}) \w{3} (\S+) - (\S+)", text(value))
     if not match:
         raise DataError(f"Unreadable exam time {value!r}")
     return [int(match[3] + match[2] + match[1]), minutes(match[4]), minutes(match[5])]
+
+
+def is_postgraduate(code: str) -> bool:
+    """SIS numbers postgraduate courses from 6000. Its two sheets swap places between terms."""
+    number = re.search(r"\d", code)
+    return bool(number) and int(number[0]) >= 6
 
 
 class Table:
@@ -95,21 +99,20 @@ class Table:
 
 
 def collect(sheets: Sequence[Iterable[Sequence[object]]]) -> dict[str, dict]:
-    """Group rows into courses and sections. Sheet 2 of the export is postgraduate."""
+    """Group rows into courses and sections."""
     courses: dict[str, dict] = {}
-    for sheet_number, sheet in enumerate(sheets):
+    for sheet in sheets:
         for row in rows(sheet):
             course = courses.setdefault(text(row["code"]), {
                 "title": text(row["title"]),
                 "college": text(row["college"]),
                 "department": text(row["department"]),
                 "credits": row["credits"],
-                "postgraduate": sheet_number == 1,
                 "sections": {},
             })
             section = course["sections"].setdefault(text(row["section"]), {
                 "instructors": [],
-                "exam": row["exam"],
+                "exams": [],
                 "meetings": [],
                 "enrolled": row["enrolled"],
                 "capacity": row["capacity"],
@@ -117,6 +120,9 @@ def collect(sheets: Sequence[Iterable[Sequence[object]]]) -> dict[str, dict]:
             name = text(row["instructor"])
             if name and name.casefold() not in {"to be announced", "tba"} and name not in section["instructors"]:
                 section["instructors"].append(name)
+            # A section with two exam sittings repeats its rows, once for each.
+            if text(row["exam"]) and text(row["exam"]) not in section["exams"]:
+                section["exams"].append(text(row["exam"]))
             if text(row["day"]):
                 meeting = tuple(text(row[f]) for f in ("day", "start", "end", "building", "room", "type"))
                 if meeting not in section["meetings"]:
@@ -142,7 +148,7 @@ def build(english: Sequence, arabic: Sequence, electives: Sequence, requirements
         for kind in ("college", "department"):
             if other.get(kind):
                 arabic_names[kind + "s"].setdefault(course[kind], other[kind])
-        flags = POSTGRADUATE if course["postgraduate"] else 0
+        flags = POSTGRADUATE if is_postgraduate(code) else 0
         flags |= sum(flag for flag, codes in tagged.items() if code in codes)
         sections = []
         for number, section in sorted(course["sections"].items()):
@@ -161,7 +167,7 @@ def build(english: Sequence, arabic: Sequence, electives: Sequence, requirements
             sections.append([
                 number,
                 [instructors(name) for name in section["instructors"]],
-                exam(section["exam"]),
+                sorted(exam(value) for value in section["exams"]),
                 sorted(meetings),
                 int(section["enrolled"] or 0),
                 int(section["capacity"] or 0),

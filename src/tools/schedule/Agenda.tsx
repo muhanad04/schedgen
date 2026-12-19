@@ -35,6 +35,9 @@ export function Agenda(props: { chosen: Timetable; onPick: (slot: number, trigge
                           <span class="lines">
                             <b>{item.option.code}</b>
                             <span>{names.title(item.option.course)}</span>
+                            <Show when={names.teacher(item.option.sections[0][1])}>
+                              {(teacher) => <span>{teacher()}</span>}
+                            </Show>
                           </span>
                           <span>{names.place(item.m)}</span>
                         </button>

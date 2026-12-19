@@ -1,9 +1,12 @@
-import { createSignal, For, Show } from 'solid-js';
+import { For, Show } from 'solid-js';
 import type { Section } from '../../lib/data.ts';
 import { Icon } from '../../ui/Icon.tsx';
 import { t } from '../../ui/i18n.ts';
 import { tone, useNames } from './context.ts';
 import { Times } from './Times.tsx';
+
+/** How many courses one slot may choose between. */
+const most = 5;
 
 /** The chosen courses. A card opens to its sections, and can hold alternatives. */
 export function Courses(props: {
@@ -12,15 +15,19 @@ export function Courses(props: {
   sections: (code: string) => Section[];
   /** course code -> section numbers turned off */
   off: Record<string, string[]>;
+  /** How many timetables use each course, and how many there are. */
   counts: Record<string, number>;
+  total: number;
   onSections: (code: string, off: string[]) => void;
   onRemove: (code: string) => void;
   onAlternative: (slot: number) => void;
+  /** The course whose sections are listed, if any. */
+  open: string;
+  onOpen: (code: string) => void;
   /** The pointer is on a course: its classes stand out in the week. */
   onLit: (slot?: number) => void;
 }) {
   const names = useNames();
-  const [open, setOpen] = createSignal('');
 
   const course = (code: string, slot: () => number) => {
     const all = () => props.sections(code).map((s) => s[0]);
@@ -28,24 +35,34 @@ export function Courses(props: {
     const flip = (number: string) =>
       props.onSections(code, off().includes(number) ? off().filter((n) => n !== number) : [...off(), number]);
     return (
-      <div class="course" classList={{ open: open() === code }}>
-        <button class="name" aria-expanded={open() === code} onClick={() => setOpen(open() === code ? '' : code)}>
-          <b>{code}</b>
-          <span class="title">{names.title(props.find(code))}</span>
-          <span class="count">
-            {t().sections} <span>{all().length - off().length}/{all().length}</span>
-            <Icon name="down" />
+      <div class="course" classList={{ open: props.open === code }}>
+        <button class="name" aria-expanded={props.open === code} onClick={() => props.onOpen(props.open === code ? '' : code)}>
+          <span class="lines">
+            <b>{code}</b>
+            <span class="title">{names.title(props.find(code))}</span>
           </span>
+          <Show when={off().length}>
+            <span class="count" aria-label={`${t().sections} ${all().length - off().length}/${all().length}`}>
+              {all().length - off().length}/{all().length}
+            </span>
+          </Show>
+          <Icon name="down" />
         </button>
-        <button class="icon" aria-label={`${t().remove} ${code}`} onClick={() => props.onRemove(code)}>
-          <Icon name="x" />
-        </button>
-        <Show when={props.slots[slot()]?.at(-1) === code}>
-          <button class="another" onClick={() => props.onAlternative(slot())}>{t().orAdd}</button>
-        </Show>
-        <Show when={open() === code}>
+        <div class="side">
+          <Show when={props.slots[slot()]?.at(-1) === code && props.slots[slot()].length < most}>
+            <button class="another" title={`${t().alternativeTo} ${props.slots[slot()].join(', ')}`}
+              aria-label={`${t().alternativeTo} ${props.slots[slot()].join(', ')}`} onClick={() => props.onAlternative(slot())}>
+              {t().orAdd}
+            </button>
+          </Show>
+          <button class="icon" aria-label={`${t().remove} ${code}`} onClick={() => props.onRemove(code)}>
+            <Icon name="x" />
+          </button>
+        </div>
+        <Show when={props.open === code}>
           <div class="picker">
             <div class="quick">
+              <b>{t().sections}</b>
               <button disabled={!off().length} onClick={() => props.onSections(code, [])}>{t().all}</button>
               <button disabled={off().length === all().length} onClick={() => props.onSections(code, all())}>{t().noneOf}</button>
             </div>
@@ -57,7 +74,7 @@ export function Courses(props: {
                     <b>{section[0]}</b>
                     <span class="lines">
                       <Times section={section} />
-                      <span>{names.teachers(section[1])}</span>
+                      <span>{names.teachers(section[1]) || t().noTeacher}</span>
                     </span>
                   </button>
                   <button class="only" aria-label={`${t().only} ${section[0]}`}
@@ -85,8 +102,8 @@ export function Courses(props: {
                 <>
                   <Show when={i() > 0}><p class="or">{t().or}</p></Show>
                   {course(code, slot)}
-                  <Show when={codes.length > 1}>
-                    <p class="uses"><span>{(props.counts[code] ?? 0).toLocaleString('en')}</span> {t().uses}</p>
+                  <Show when={codes.length > 1 && props.total > 0 && !props.counts[code]}>
+                    <p class="never">{t().never}</p>
                   </Show>
                 </>
               )}

@@ -18,7 +18,7 @@ export interface Option {
   code: string;
   sections: Section[];
   meetings: Meeting[];
-  exam: Exam | 0;
+  exams: Exam[];
 }
 
 export interface Filters {
@@ -59,8 +59,8 @@ export const overlaps = (a: Block, b: Block) => a.day === b.day && a.start < b.e
 
 const block = ([day, start, end]: Meeting): Block => ({ day, start, end });
 
-const examsClash = (a: Exam | 0, b: Exam | 0) =>
-  a !== 0 && b !== 0 && a[0] === b[0] && a[1] < b[2] && b[1] < a[2];
+const examsClash = (a: Exam[], b: Exam[]) =>
+  a.some((x) => b.some((y) => x[0] === y[0] && x[1] < y[2] && y[1] < x[2]));
 
 export function optionsFor(course: Course, index: number, filters: Filters = {}): Option[] {
   const [code, , , , , , sections] = course;
@@ -68,14 +68,14 @@ export function optionsFor(course: Course, index: number, filters: Filters = {})
   const excluded = filters.excluded?.[code];
   const groups = new Map<string, Option>();
   for (const section of sections) {
-    const [number, , exam, meetings] = section;
+    const [number, , exams, meetings] = section;
     if (pinned?.length && !pinned.includes(number)) continue;
     if (excluded?.includes(number)) continue;
     if (meetings.some((m) => filters.blocked?.some((b) => overlaps(block(m), b)))) continue;
-    const key = JSON.stringify([meetings.map(([d, s, e]) => [d, s, e]), exam]);
+    const key = JSON.stringify([meetings.map(([d, s, e]) => [d, s, e]), exams]);
     const group = groups.get(key);
     if (group) group.sections.push(section);
-    else groups.set(key, { course: index, code, sections: [section], meetings, exam });
+    else groups.set(key, { course: index, code, sections: [section], meetings, exams });
   }
   return [...groups.values()];
 }
@@ -89,13 +89,16 @@ export interface ExamWarning {
 }
 
 /** What a student should know about a set of exams, worst first. */
-export function examWarnings(exams: (Exam | 0)[]): ExamWarning[] {
+export function examWarnings(exams: Exam[][]): ExamWarning[] {
   const dates = new Map<number, number[]>();
-  exams.forEach((exam, i) => exam !== 0 && dates.set(exam[0], [...(dates.get(exam[0]) ?? []), i]));
+  exams.forEach((own, i) => {
+    for (const date of new Set(own.map((exam) => exam[0]))) dates.set(date, [...(dates.get(date) ?? []), i]);
+  });
   const warnings: ExamWarning[] = [];
   for (const [date, at] of dates) {
     if (at.length < 2) continue;
-    const overlapping = at.filter((i) => at.some((j) => i !== j && examsClash(exams[i], exams[j])));
+    const on = (i: number) => exams[i].filter((exam) => exam[0] === date);
+    const overlapping = at.filter((i) => at.some((j) => i !== j && examsClash(on(i), on(j))));
     if (overlapping.length) warnings.push({ level: 'time', date, at: overlapping });
     if (at.length > overlapping.length) warnings.push({ level: 'day', date, at });
   }
@@ -110,7 +113,7 @@ export const fitsBeside = (option: Option, others: Option[], exams: boolean) =>
   others.every((other) => !clash(option, other, exams));
 
 function clash(a: Option, b: Option, exams: boolean): boolean {
-  if (exams && examsClash(a.exam, b.exam)) return true;
+  if (exams && examsClash(a.exams, b.exams)) return true;
   return a.meetings.some((m) => b.meetings.some((n) => overlaps(block(m), block(n))));
 }
 

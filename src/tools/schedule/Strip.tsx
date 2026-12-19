@@ -17,16 +17,19 @@ export function Strip(props: {
 }) {
   let root!: HTMLDivElement;
   const [shown, setShown] = createSignal(page);
-  createEffect(on(() => props.list, () => setShown(page), { defer: true }));
-  createEffect(() => {
-    const index = props.at;
+  // Centres the current one when it or the list changes, and never when more are drawn:
+  // that would pull the strip back from where the reader scrolled.
+  createEffect(on([() => props.at, () => props.list], ([index, list], before) => {
+    if (list !== before?.[1]) setShown(page);
     if (index < 0) return;
-    if (index >= shown()) return setShown(index + page);
-    const item = root.children[index] as HTMLElement | undefined;
-    if (!item) return;
-    if (root.contains(document.activeElement)) item.focus({ preventScroll: true });
-    root.scrollTo({ left: item.offsetLeft - (root.clientWidth - item.offsetWidth) / 2, behavior: 'smooth' });
-  });
+    setShown((count) => Math.max(count, index + 1));
+    queueMicrotask(() => {
+      const item = root.children[index] as HTMLElement | undefined;
+      if (!item) return;
+      if (root.contains(document.activeElement)) item.focus({ preventScroll: true });
+      root.scrollTo({ left: item.offsetLeft - (root.clientWidth - item.offsetWidth) / 2, behavior: 'smooth' });
+    });
+  }));
 
   // All thumbnails share one scale, so they can be compared at a glance.
   const span = createMemo(() => {
@@ -47,7 +50,7 @@ export function Strip(props: {
       }}>
       <For each={props.list.slice(0, shown())}>
         {(chosen, i) => {
-          const warning = examWarnings(chosen.map((o) => o.exam))[0];
+          const warning = examWarnings(chosen.map((o) => o.exams))[0];
           return (
             <button class="thumb" aria-current={i() === props.at} tabindex={i() === Math.max(0, props.at) ? 0 : -1}
               aria-label={`${i() + 1}: ${props.summary(chosen)}`} title={props.summary(chosen)} onClick={() => props.onPick(i())}>

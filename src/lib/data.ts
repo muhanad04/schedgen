@@ -4,7 +4,8 @@ export type Exam = [date: number, start: number, end: number];
 export type Section = [
   number: string,
   instructors: number[],
-  exam: Exam | 0,
+  /** In date order. A few courses sit two. */
+  exams: Exam[],
   meetings: Meeting[],
   enrolled: number,
   capacity: number,
@@ -19,7 +20,7 @@ export type Course = [
   sections: Section[],
 ];
 export interface Schedule {
-  v: 1;
+  v: 2;
   term: string;
   fetched: string;
   colleges: string[];

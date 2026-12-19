@@ -13,8 +13,9 @@ async function load<T>(file: string): Promise<T> {
 
 export function App() {
   const [data] = createResource(() => load<Schedule>('schedule.json'));
-  // Arabic names are fetched only when someone reads Arabic.
-  const [arabic] = createResource(() => lang() === 'ar' || undefined, () => load<Translation>('schedule.ar.json'));
+  // Arabic names are fetched only when someone reads Arabic or searches in it.
+  const [arabicSearch, setArabicSearch] = createSignal(false);
+  const [arabic] = createResource(() => lang() === 'ar' || arabicSearch() || undefined, () => load<Translation>('schedule.ar.json'));
   const [theme, setTheme] = createSignal(
     stored('theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
   );
@@ -37,7 +38,7 @@ export function App() {
   return (
     <>
       <header class="top">
-        <h1>schedgen</h1>
+        <h1>schedgen <small>{t().forSqu}</small></h1>
         <Show when={!data.error && data()}>
           {(schedule) => (
             <p>
@@ -66,7 +67,7 @@ export function App() {
           </div>
         </Match>
         <Match when={data()}>
-          {(schedule) => <ScheduleTool data={schedule()} arabic={arabic.error ? undefined : arabic()} />}
+          {(schedule) => <ScheduleTool data={schedule()} arabic={arabic.error ? undefined : arabic()} onArabic={() => setArabicSearch(true)} />}
         </Match>
       </Switch>
     </>

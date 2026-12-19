@@ -12,6 +12,8 @@ export function Detail(props: {
   slot: number;
   /** Every section that fits beside the rest of this timetable, this one included. */
   fits: Option[];
+  /** What the course counts as, in words. */
+  role: string;
   /** Some sections of this course are turned off. */
   narrowed: boolean;
   onPreview: (option?: Option) => void;
@@ -34,6 +36,7 @@ export function Detail(props: {
         <div>
           <h2 class="select">{props.option.code}</h2>
           <p>{names.title(props.option.course)}</p>
+          <Show when={props.role}><p class="role">{props.role}</p></Show>
         </div>
       </header>
       <h3>{t().others}</h3>
@@ -51,7 +54,7 @@ export function Detail(props: {
                   <span class="lines">
                     <Show when={option().code !== props.option.code}><b>{option().code}</b></Show>
                     <Times section={option().sections[0]} />
-                    <span>{names.teachers(option().sections[0][1])}</span>
+                    <span>{names.teachers(option().sections[0][1]) || t().noTeacher}</span>
                   </span>
                   <Icon name="tick" />
                 </button>

@@ -4,8 +4,8 @@ import type { Course, Exam, Meeting, Section } from './data.ts';
 import { examWarnings, generate } from './generate.ts';
 
 const at = (day: number, start: number, end: number): Meeting => [day, start * 60, end * 60, 0, 0];
-const section = (number: string, meetings: Meeting[], exam: Exam | 0 = 0): Section =>
-  [number, [], exam, meetings, 0, 30];
+const section = (number: string, meetings: Meeting[], ...exams: Exam[]): Section =>
+  [number, [], exams, meetings, 0, 30];
 const course = (code: string, ...sections: Section[]): Course => [code, code, 3, 0, 0, 0, sections];
 
 test('returns only clash-free combinations; touching times are fine', () => {
@@ -71,9 +71,13 @@ test('takes exactly one of several alternative courses, and counts each', () => 
 
 test('warns about exams at the same time, and separately about the same day', () => {
   const day = 20270525;
-  assert.deepEqual(examWarnings([[day, 480, 660], 0, [day, 600, 720], [day, 840, 960], [day + 1, 480, 660]]), [
+  assert.deepEqual(examWarnings([[[day, 480, 660]], [], [[day, 600, 720]], [[day, 840, 960]], [[day + 1, 480, 660]]]), [
     { level: 'time', date: day, at: [0, 2] },
     { level: 'day', date: day, at: [0, 2, 3] },
   ]);
-  assert.deepEqual(examWarnings([[day, 480, 660], [day, 660, 780]]), [{ level: 'day', date: day, at: [0, 1] }]);
+  assert.deepEqual(examWarnings([[[day, 480, 660]], [[day, 660, 780]]]), [{ level: 'day', date: day, at: [0, 1] }]);
+  // Two sittings of one course are not a clash, and a second sitting is checked like the first.
+  assert.deepEqual(examWarnings([[[day, 480, 660], [day, 690, 870]]]), []);
+  assert.deepEqual(examWarnings([[[day, 480, 660], [day + 1, 480, 660]], [[day + 1, 600, 720]]]),
+    [{ level: 'time', date: day + 1, at: [0, 1] }]);
 });

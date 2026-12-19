@@ -2,10 +2,15 @@ import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import { Icon } from '../../ui/Icon.tsx';
 import { t } from '../../ui/i18n.ts';
 import { tone, useNames } from './context.ts';
-import { rank } from './model.ts';
 
 export function Search(props: {
-  total: number;
+  /** Courses that answer a query, best first. */
+  find: (query: string) => number[];
+  /** Asks for the Arabic titles, and one of them. Empty until they arrive. */
+  onArabic: () => void;
+  arabic: (course: number) => string;
+  /** What a course counts as, in words. */
+  role: (course: number) => string;
   picked: number[];
   /** Shown before anything is typed. */
   suggested: [label: string, courses: number[]][];
@@ -25,14 +30,13 @@ export function Search(props: {
   const groups = createMemo((): [string, number[]][] => {
     const free = (course: number) => !props.picked.includes(course);
     if (!query().trim()) return props.suggested.map(([label, all]) => [label, all.filter(free)]);
-    const hits: [course: number, score: number][] = [];
-    for (let i = 0; i < props.total; i++) {
-      const score = rank(query(), names.code(i), names.title(i));
-      if (score && free(i)) hits.push([i, score]);
-    }
-    return [['', hits.sort((a, b) => b[1] - a[1] || names.code(a[0]).localeCompare(names.code(b[0]))).slice(0, 40).map(([i]) => i)]];
+    return [['', props.find(query()).filter(free).slice(0, 60)]];
   });
   const found = () => groups().flatMap(([, courses]) => courses);
+  // A search in Arabic works from either language and answers in Arabic.
+  const inArabic = () => /[\u0600-\u06ff]/.test(query());
+  createEffect(() => { if (inArabic()) props.onArabic(); });
+  const waiting = () => inArabic() && !props.arabic(0);
   const label = () => (props.alternative ? `${t().alternativeTo} ${props.alternative.to}` : t().add);
 
   createEffect(() => {
@@ -85,7 +89,7 @@ export function Search(props: {
         {/* preventDefault keeps focus in the input, so Safari does not close the list first. */}
         <div class="pop hits" id="hits" role="listbox" aria-label={t().add} ref={list}
           onMouseDown={(e) => e.preventDefault()}>
-          <Show when={found().length} fallback={<p class="none">{t().none}</p>}>
+          <Show when={found().length} fallback={<p class="none">{waiting() ? t().loading : t().none}</p>}>
             <For each={groups()}>
               {([heading, courses], group) => (
                 <Show when={courses.length}>
@@ -97,7 +101,8 @@ export function Search(props: {
                         <button id={`hit-${at()}`} role="option" tabindex="-1" aria-selected={at() === active()}
                           onPointerMove={() => setActive(at())} onClick={() => add(course)}>
                           <b>{names.code(course)}</b>
-                          <span>{names.title(course)}</span>
+                          <span>{(inArabic() && props.arabic(course)) || names.title(course)}</span>
+                          <Show when={!heading && props.role(course)}><em>{props.role(course)}</em></Show>
                         </button>
                       );
                     }}

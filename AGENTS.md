@@ -8,7 +8,7 @@ Solid 1.9, TypeScript, Vite, plain CSS. No backend, accounts, analytics or stude
 | Path | Holds |
 | --- | --- |
 | `src/App.tsx` | Page header, data loading, theme and language |
-| `src/tools/schedule/` | The schedule generator: `Schedule.tsx` owns state, the rest are views. `model.ts` is plain logic |
+| `src/tools/schedule/` | The schedule generator: `Schedule.tsx` owns state, the rest are views. `model.ts`, `search.ts` and `plans.ts` (degree plans, typed in from scans) are plain logic |
 | `src/ui/` | Pieces any tool can use: icons, menu, segments, sheet, translations, storage |
 | `src/fonts/` | Onest and Readex Pro with their licences |
 | `src/lib/` | Pure TypeScript: data types and the schedule engine, with tests. No DOM |
@@ -27,7 +27,7 @@ the images in `.screens/`. Add a flow to `scripts/screens.mjs` when you add an i
 
 ## Rules
 
-- Keep it light: the site ships about 28 KB of code, gzipped, and a 34 KB font. Justify every dependency.
+- Keep it light: the site ships about 36 KB of code, gzipped, and a 34 KB font. Justify every dependency.
 - Each tool lives in `src/tools/<name>/`. Tools may import `src/lib/` and `src/ui/`, never each other.
 - Every visible string goes in both languages in `src/ui/i18n.ts`.
 - A change to the data format updates `pipeline/build.py`, `src/lib/data.ts`, `docs/data.md`

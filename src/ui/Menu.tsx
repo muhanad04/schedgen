@@ -1,29 +1,32 @@
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { Icon } from './Icon.tsx';
 
-/** A select with our own styling: Escape and outside clicks close it, arrows move. */
+/** A select with our own styling, or a list of actions. Escape and outside clicks close it, arrows move. */
 export function Menu<T extends string | number>(props: {
   label: string;
-  value: T;
+  value?: T;
   options: [T, string][];
   onChange: (value: T) => void;
   /** Open towards the start, for a trigger at the end of its row. */
   end?: boolean;
+  /** Makes it a button with this text that offers actions, with nothing selected. */
+  action?: string;
 }) {
   const [open, setOpen] = createSignal(false);
   let root!: HTMLDivElement;
   let trigger!: HTMLButtonElement;
-  const current = () => props.options.find(([value]) => value === props.value)?.[1] ?? '';
+  const current = () => props.action ?? (props.options.find(([value]) => value === props.value)?.[1] ?? '');
   const outside = (event: Event) => {
     if (!root.contains(event.target as Node)) setOpen(false);
   };
   onMount(() => document.addEventListener('pointerdown', outside));
   onCleanup(() => document.removeEventListener('pointerdown', outside));
 
+  const items = () => [...root.querySelectorAll<HTMLElement>('.pop > button')];
   // Opening moves focus to the current choice, so arrows and Enter work at once.
   const show = () => {
     setOpen(true);
-    root.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+    (root.querySelector<HTMLElement>('[aria-selected="true"]') ?? items()[0])?.focus();
   };
   const keys = (event: KeyboardEvent) => {
     if (!open()) {
@@ -37,30 +40,31 @@ export function Menu<T extends string | number>(props: {
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     event.preventDefault();
-    const items = [...root.querySelectorAll<HTMLElement>('[role="option"]')];
+    const all = items();
     const step = event.key === 'ArrowDown' ? 1 : -1;
-    const from = items.indexOf(document.activeElement as HTMLElement);
-    items[from < 0 ? 0 : (from + step + items.length) % items.length].focus();
+    const from = all.indexOf(document.activeElement as HTMLElement);
+    all[from < 0 ? 0 : (from + step + all.length) % all.length].focus();
   };
 
   return (
     <div class="menu" ref={root} onKeyDown={keys}
       onFocusOut={(e) => { if (e.relatedTarget && !root.contains(e.relatedTarget as Node)) setOpen(false); }}>
-      <button ref={trigger} aria-haspopup="listbox" aria-expanded={open()}
-        aria-label={`${props.label}: ${current()}`} onClick={() => (open() ? setOpen(false) : show())}>
-        {current()}
+      <button ref={trigger} aria-haspopup={props.action ? 'menu' : 'listbox'} aria-expanded={open()}
+        aria-label={props.action ? undefined : `${props.label}: ${current()}`} onClick={() => (open() ? setOpen(false) : show())}>
+        <span>{current()}</span>
         <Icon name="down" />
       </button>
       <Show when={open()}>
-        <div class="pop" classList={{ end: props.end }} role="listbox" aria-label={props.label}>
+        <div class="pop" classList={{ end: props.end }} role={props.action ? 'menu' : 'listbox'} aria-label={props.label}>
           <For each={props.options}>
             {([value, text]) => (
               // preventDefault keeps focus in place, so Safari does not close the list first.
-              <button role="option" tabindex="-1" aria-selected={value === props.value}
+              <button role={props.action ? 'menuitem' : 'option'} tabindex="-1"
+                aria-selected={props.action ? undefined : value === props.value}
                 onPointerDown={(e) => e.preventDefault()}
                 onClick={() => { setOpen(false); trigger.focus(); props.onChange(value); }}>
                 {text}
-                <Icon name="tick" />
+                <Show when={!props.action}><Icon name="tick" /></Show>
               </button>
             )}
           </For>

@@ -1,6 +1,6 @@
 import unittest
 
-from build import COLUMNS, ELECTIVE, DataError, build, check
+from build import COLUMNS, ELECTIVE, POSTGRADUATE, DataError, build, check
 
 
 def sheet(*records, language=0):
@@ -29,12 +29,22 @@ class BuildTest(unittest.TestCase):
         [code, title, credits, college, department, flags, [section]] = schedule["courses"][0]
         self.assertEqual((code, title, credits, flags), ("LAW1000", "Law", 3.0, 0))
         self.assertEqual(section[1], [0, 1])
-        self.assertEqual(section[2], [20261227, 690, 870])
+        self.assertEqual(section[2], [[20261227, 690, 870]])
         self.assertEqual(section[3], [[0, 480, 560, 0, 0], [2, 480, 560, 0, 0]])
 
     def test_section_without_times_or_exam_is_kept(self):
         schedule, _ = run(record(day="", start="", end="", exam=""))
-        self.assertEqual(schedule["courses"][0][6][0][2:4], [0, []])
+        self.assertEqual(schedule["courses"][0][6][0][2:4], [[], []])
+
+    def test_a_second_exam_is_kept_in_date_order(self):
+        schedule, _ = run(record(), record(day="TUE"), record(exam="20/12/2026 SUN 08:00:00 - 11:00:00"))
+        section = schedule["courses"][0][6][0]
+        self.assertEqual(section[2], [[20261220, 480, 660], [20261227, 690, 870]])
+        self.assertEqual(len(section[3]), 2)
+
+    def test_postgraduate_comes_from_the_course_number(self):
+        schedule, _ = run(record(code="LAW6001"), record(code="LAW5999"))
+        self.assertEqual([c[5] for c in schedule["courses"]], [0, POSTGRADUATE])
 
     def test_arabic_names_line_up_and_electives_are_flagged(self):
         schedule, arabic = run(record(), electives=[record()],

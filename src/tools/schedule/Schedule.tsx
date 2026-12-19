@@ -1,8 +1,8 @@
-import { batch, createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js';
+import { batch, createEffect, createMemo, createSignal, getOwner, onCleanup, onMount, runWithOwner, Show } from 'solid-js';
 import type { Meeting, Schedule, Translation } from '../../lib/data.ts';
 import { type Block, fitsBeside, generate, type Option } from '../../lib/generate.ts';
 import { Icon } from '../../ui/Icon.tsx';
-import { dayCount, lang, t } from '../../ui/i18n.ts';
+import { creditCount, dayCount, lang, t, termName } from '../../ui/i18n.ts';
 import { Menu } from '../../ui/Menu.tsx';
 import { Sheet } from '../../ui/Sheet.tsx';
 import { store, stored } from '../../ui/storage.ts';
@@ -10,12 +10,25 @@ import { Agenda } from './Agenda.tsx';
 import { type Names, NamesContext, type Timetable } from './context.ts';
 import { Courses } from './Courses.tsx';
 import { Detail } from './Detail.tsx';
-import { clock, inHours, isOnline, pick, preferences, type Sort, stats, withSection } from './model.ts';
+import { calm, clock, credits, inHours, isOnline, pick, preferences, shortName, type Sort, stats, withSection } from './model.ts';
+import { type Page, Paper } from './Paper.tsx';
+import { listed, plans, roleOf } from './plans.ts';
 import { type FilterState, Preferences } from './Preferences.tsx';
 import { ExamCalendar, ExamWarnings, Register } from './Register.tsx';
 import { Search } from './Search.tsx';
+import { searcher } from './search.ts';
 import { Strip } from './Strip.tsx';
 import { Week } from './Week.tsx';
+
+/** How many timetables are kept, best first. Enough to browse or print them all in nearly every case. */
+const keep = 1000;
+
+/** A memo that waits until it is first read. */
+function lazy<T>(make: () => T) {
+  const owner = getOwner();
+  let memo: (() => T) | undefined;
+  return () => (memo ??= runWithOwner(owner, () => createMemo(make))!)();
+}
 
 /** Whether a media query matches, kept up to date. */
 function matches(query: string) {
@@ -27,12 +40,12 @@ function matches(query: string) {
   return value;
 }
 
-export function ScheduleTool(props: { data: Schedule; arabic?: Translation }) {
+export function ScheduleTool(props: { data: Schedule; arabic?: Translation; onArabic: () => void }) {
   const byCode = new Map(props.data.courses.map((course, i) => [course[0], i]));
   const online = (m: Meeting) => isOnline(props.data, m);
   const translated = () => (lang() === 'ar' ? props.arabic : undefined);
   const phone = matches('(max-width: 760px)');
-  const roomy = matches('(min-width: 1180px)');
+  const roomy = matches('(min-width: 1120px)');
 
   // Each slot is one course, or alternatives. Courses dropped from a newer timetable are forgotten.
   const saved = stored<string[][]>('slots', stored<string[]>('courses', []).map((code) => [code]));
@@ -42,6 +55,7 @@ export function ScheduleTool(props: { data: Schedule; arabic?: Translation }) {
   const [off, setOff] = createSignal(stored<Record<string, string[]>>('off', {}));
   const [filters, setFilters] = createSignal(stored<FilterState>('filters', { off: [], before: 0 }));
   const [sort, setSort] = createSignal(stored<Sort>('sort', 'best'));
+  const [open, setOpen] = createSignal('');
   const [alternativeFor, setAlternativeFor] = createSignal<number>();
   const picked = () => slots().flat().map((code) => byCode.get(code)!);
   const sectionsOf = (code: string) => props.data.courses[byCode.get(code)!][6];
@@ -52,7 +66,7 @@ export function ScheduleTool(props: { data: Schedule; arabic?: Translation }) {
     if (before) for (let day = 0; day < 7; day++) blocked.push({ day, start: 0, end: before });
     const choices = slots().map((slot) => slot.map((code) => props.data.courses[byCode.get(code)!]));
     return generate(choices, { blocked, excluded: off(), avoidExamClashes: noExamClash }, preferences[sort()],
-      (m) => !online(m));
+      (m) => !online(m), { keep });
   });
 
   // The engine numbers choices by slot; views need the dataset index.
@@ -117,20 +131,35 @@ export function ScheduleTool(props: { data: Schedule; arabic?: Translation }) {
     code: (i) => props.data.courses[i][0],
     title: (i) => translated()?.courses[i] || props.data.courses[i][1],
     teachers: (ids) =>
-      ids.map((id) => translated()?.instructors[id] || props.data.instructors[id]).join(lang() === 'ar' ? '، ' : ', '),
+      ids.map((id) => translated()?.instructors[id] || calm(props.data.instructors[id])).join(lang() === 'ar' ? '، ' : ', '),
+    teacher: ([first, ...more]) => (first === undefined ? ''
+      : shortName(translated()?.instructors[first] || props.data.instructors[first]) + (more.length ? ` +${more.length}` : '')),
     place: (m) => (online(m) ? t().online : props.data.rooms[m[3]][1]),
+  };
+
+  const [planId, setPlanId] = createSignal(stored('plan', ''));
+  const plan = () => plans.find((p) => p.id === planId());
+  const roleName = (course: number) => {
+    const role = roleOf(names.code(course), props.data.courses[course][5], plan());
+    return role ? t().role[role] : '';
   };
 
   const facts = (chosen: Timetable) => {
     const { days, gap, start } = stats(chosen, online);
+    const total = credits(chosen, props.data.courses);
     return [dayCount(days), `${inHours(gap)} ${t().hours} ${t().gap}`,
-      start === null ? t().online : `${t().from} ${clock(start)}`];
+      start === null ? t().online : `${t().from} ${clock(start)}`, ...(total ? [creditCount(total)] : [])];
   };
 
   // The class being looked at, and what had focus before it.
   const [detail, setDetail] = createSignal<number>();
   let trigger: HTMLElement | undefined;
-  const look = (slot: number, from: HTMLElement) => { trigger = from; setLit(); setDetail(slot); };
+  const look = (slot: number, from: HTMLElement) => {
+    if (detail() === slot) return leave();
+    trigger = from;
+    setLit();
+    setDetail(slot);
+  };
   const leave = () => {
     batch(() => { setDetail(); setPreview(); });
     if (trigger?.isConnected) trigger.focus({ preventScroll: true });
@@ -151,7 +180,7 @@ export function ScheduleTool(props: { data: Schedule; arabic?: Translation }) {
         const code = () => option().code;
         const number = () => option().sections[0][0];
         return (
-          <Detail option={option()} slot={slot} fits={beside()} narrowed={!!off()[code()]?.length} onClose={close}
+          <Detail option={option()} slot={slot} role={roleName(option().course)} fits={beside()} narrowed={!!off()[code()]?.length} onClose={close}
             onPreview={(other) => setPreview(other && swapped(slot, other))}
             onSwap={(other) => { show(swapped(slot, other)); if (!roomy()) close(); }}
             onKeep={() => {
@@ -177,18 +206,50 @@ export function ScheduleTool(props: { data: Schedule; arabic?: Translation }) {
 
   let input: HTMLInputElement | undefined;
   const tagged = (flag: number) => props.data.courses.flatMap((course, i) => (course[5] & flag ? [i] : []));
-  const suggested = { requirements: tagged(4), electives: tagged(2) };
+  const university = { requirements: tagged(4), electives: tagged(2) };
+  const offered = (wanted: string[]) => wanted.flatMap((code) => byCode.get(code) ?? []).sort((a, b) => a - b);
+  const suggested = createMemo((): [string, number[]][] => {
+    const own = plan();
+    return [
+      ...(own ? [
+        [t().departmentElectives, offered(own.departmentElective)],
+        [t().collegeElectives, offered(own.collegeElective)],
+        [t().maybeElectives, offered(own.maybe)],
+        [t().yourRequirements, offered(listed.slice(3).flatMap((role) => own[role]))],
+      ] as [string, number[]][] : []),
+      [t().requirements, university.requirements],
+      [t().electives, university.electives],
+    ];
+  });
+  const finder = lazy(() => searcher(props.data.courses.map((course, i) =>
+    ({ code: course[0], titles: [course[1], props.arabic?.courses[i] ?? ''] }))));
   const search = () => (
-    <Search total={props.data.courses.length} picked={picked()} onAdd={add} ref={(el) => (input = el)}
-      suggested={[[t().requirements, suggested.requirements], [t().electives, suggested.electives]]}
+    <Search find={(query) => finder()(query)} onArabic={props.onArabic}
+      arabic={(i) => props.arabic?.courses[i] ?? ''} role={roleName} picked={picked()} onAdd={add} ref={(el) => (input = el)}
+      suggested={suggested()}
       alternative={alternativeFor() === undefined ? undefined
         : { slot: alternativeFor()!, to: slots()[alternativeFor()!]?.join(' / ') ?? '' }}
       onCancel={() => setAlternativeFor()} />
   );
   const courses = () => (
     <Courses slots={slots()} find={(code) => byCode.get(code)!} sections={sectionsOf} off={off()}
-      counts={result().counts} onSections={changeOff} onRemove={remove} onAlternative={setAlternativeFor} onLit={setLit} />
+      counts={result().counts} total={result().total} onSections={changeOff} onRemove={remove} onAlternative={setAlternativeFor} onLit={setLit}
+      open={open()} onOpen={(code) => batch(() => { setOpen(code); setDetail(); setPreview(); })} />
   );
+
+  // Back to the plain timetable: no class singled out, no card open, no alternative being chosen.
+  const settle = () => {
+    if (detail() !== undefined) leave();
+    batch(() => { setOpen(''); setAlternativeFor(); });
+  };
+  // A press on nothing in particular, anywhere on the page, does that.
+  const away = (event: MouseEvent) => {
+    const target = event.target as Element;
+    if (!target.isConnected || target.closest('button, a, input, .card, .pop, .detail header, dialog')) return;
+    if (!getSelection()?.toString()) settle();
+  };
+  onMount(() => document.addEventListener('click', away));
+  onCleanup(() => document.removeEventListener('click', away));
 
   // "/" searches; arrows step through timetables when nothing else wants them.
   const shortcuts = (event: KeyboardEvent) => {
@@ -198,7 +259,7 @@ export function ScheduleTool(props: { data: Schedule; arabic?: Translation }) {
       event.preventDefault();
       return input?.focus();
     }
-    if (event.key === 'Escape' && detail() !== undefined) return leave();
+    if (event.key === 'Escape') return settle();
     const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
     const next = at() + (lang() === 'ar' ? -step : step);
     if (!step || next < 0 || next >= list().length) return;
@@ -259,14 +320,46 @@ export function ScheduleTool(props: { data: Schedule; arabic?: Translation }) {
     </div>
   );
 
+  // The PDF comes from the browser's own print dialog: real text, Arabic included, and nothing to download.
+  const [pages, setPages] = createSignal<Page[]>([]);
+  let exporting = false;
+  const screenTitle = document.title;
+  const onPage = () => [{ chosen: current()!, index: at() }];
+  const exportPdf = (count: number) => {
+    exporting = true;
+    setPages(count === 1 ? onPage() : list().slice(0, count).map((chosen, index) => ({ chosen, index })));
+    // Browsers name the file after the page.
+    document.title = `schedgen ${props.data.term.replace('/', '-')}${count === 1 ? '' : `, ${count}`}`;
+    print();
+  };
+  // Ctrl+P prints the timetable on show.
+  const beforePrint = () => { if (!exporting) setPages(current() ? onPage() : []); };
+  const afterPrint = () => {
+    exporting = false;
+    document.title = screenTitle;
+    // Hundreds of pages are worth letting go, but not while a phone may still be drawing its preview.
+    const printed = pages();
+    if (printed.length > 20) setTimeout(() => { if (pages() === printed) setPages([]); }, 60_000);
+  };
+  onMount(() => { addEventListener('beforeprint', beforePrint); addEventListener('afterprint', afterPrint); });
+  onCleanup(() => { removeEventListener('beforeprint', beforePrint); removeEventListener('afterprint', afterPrint); });
+  const backups = (chosen: Timetable) => chosen.map((mine, slot) =>
+    result().options[slot].filter((o) => o.code === mine.code && fits(o, slot, chosen))
+      .flatMap((o) => o.sections.map((s) => s[0])).filter((number) => number !== mine.sections[0][0]).sort());
+
   const answer = (chosen: () => Timetable) => (
     <>
       <ExamWarnings chosen={chosen()} />
-      <Register chosen={chosen()} onPick={look} onLit={setLit} />
+      <Register chosen={chosen()} onPick={look} onLit={setLit} count={list().length} complete={list().length === result().total}
+        onExport={exportPdf} />
       <ExamCalendar chosen={chosen()} />
     </>
   );
 
+  const tuner = () => (
+    <Preferences value={filters()} onChange={changeFilters} plan={plan()}
+      onPlan={(id) => store('plan', setPlanId(id))} />
+  );
   const [tuning, setTuning] = createSignal(false);
   const tuned = () => filters().off.length || filters().before || filters().noExamClash;
 
@@ -277,7 +370,7 @@ export function ScheduleTool(props: { data: Schedule; arabic?: Translation }) {
           <aside class="rail">
             {search()}
             <div class="scroll">{courses()}</div>
-            <Preferences value={filters()} onChange={changeFilters} />
+            {tuner()}
           </aside>
           <main classList={{ empty: !current() }}>
             <Show when={current()} fallback={
@@ -310,7 +403,7 @@ export function ScheduleTool(props: { data: Schedule; arabic?: Translation }) {
         <main class="pocket">
           {search()}
           {courses()}
-          <Show when={tuning()}><Preferences value={filters()} onChange={changeFilters} /></Show>
+          <Show when={tuning()}>{tuner()}</Show>
           <button class="tune" aria-expanded={tuning()} onClick={() => setTuning(!tuning())}>
             {t().preferences}
             <Show when={tuned()}><i /></Show>
@@ -334,6 +427,10 @@ export function ScheduleTool(props: { data: Schedule; arabic?: Translation }) {
           {detailView(detail()!, leave)}
         </Sheet>
       </Show>
+      <Paper pages={pages()} total={`${result().total.toLocaleString('en')}${result().truncated ? '+' : ''}`}
+        term={termName(props.data.term)} date={props.data.fetched.slice(0, 10).split('-').reverse().join('/')}
+        facts={facts} credits={(option) => props.data.courses[option.course][2]} role={(option) => roleName(option.course)}
+        building={(room) => (isOnline(props.data, [0, 0, 0, room, 0]) ? '' : props.data.rooms[room][0])} backups={backups} />
     </NamesContext.Provider>
   );
 }
