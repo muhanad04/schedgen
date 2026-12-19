@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.cache/
+*.xls
+*.tmp
+__pycache__/
+.env
+.screens/

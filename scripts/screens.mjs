@@ -1,0 +1,305 @@
+// Serves the built site, drives it in headless Chrome or Edge and saves screenshots to .screens/.
+// Exits with an error on a page exception, sideways scrolling or a broken flow. Run: npm run screens
+// Set CHROME to the browser's path if it is not found.
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { preview } from 'vite';
+
+const exe = [
+  process.env.CHROME,
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium',
+].find((path) => path && existsSync(path));
+if (!exe) throw new Error('No Chrome or Edge found. Set the CHROME environment variable.');
+
+const server = await preview({ preview: { port: 4317 }, logLevel: 'silent' });
+const url = server.resolvedUrls.local[0];
+const profile = mkdtempSync(join(tmpdir(), 'schedgen-'));
+const browser = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+  '--no-first-run', 'about:blank']);
+const endpoint = await new Promise((resolve, reject) => {
+  setTimeout(() => reject(new Error('Browser did not start')), 20_000).unref();
+  browser.stderr.on('data', (chunk) => {
+    const match = /DevTools listening on (ws:\/\/[^/]+)/.exec(chunk);
+    if (match) resolve(match[1]);
+  });
+});
+const targets = await fetch(`${endpoint.replace('ws:', 'http:')}/json`).then((r) => r.json());
+const socket = new WebSocket(targets.find((target) => target.type === 'page').webSocketDebuggerUrl);
+await new Promise((r) => (socket.onopen = r));
+
+let id = 0;
+const waiting = new Map();
+const listeners = new Map();
+const once = (method) => new Promise((resolve) => listeners.set(method, resolve));
+const problems = [];
+socket.onmessage = ({ data }) => {
+  const message = JSON.parse(data);
+  if (message.method === 'Runtime.exceptionThrown') problems.push(message.params.exceptionDetails.exception?.description);
+  listeners.get(message.method)?.();
+  waiting.get(message.id)?.(message.result);
+};
+const send = (method, params = {}) => new Promise((resolve) => {
+  waiting.set(++id, resolve);
+  socket.send(JSON.stringify({ id, method, params }));
+});
+const run = (expression) =>
+  send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, userGesture: true })
+    .then((r) => r.result.value);
+
+await send('Runtime.enable');
+await send('Page.enable');
+await send('Network.enable');
+mkdirSync('.screens', { recursive: true });
+
+const courses = ['MATH2107', 'PHYS2107', 'COMP2002', 'ENGL2101', 'ARAB1021'];
+
+// Runs in the page: resolves once fonts are in and every animation that ends has ended.
+const settled = `(async () => {
+  for (let i = 0; i < 100 && !document.querySelector('.pager, .message, .skeleton'); i++) await new Promise((r) => setTimeout(r, 30));
+  await document.fonts.ready;
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const ending = document.getAnimations().filter((a) => a.effect.getComputedTiming().endTime !== Infinity);
+  await Promise.race([Promise.allSettled(ending.map((a) => a.finished)), new Promise((r) => setTimeout(r, 2000))]);
+})()`;
+const helpers = `
+  const wait = () => new Promise((r) => setTimeout(r, 60));
+  const all = (s) => [...document.querySelectorAll(s)];
+  const one = (s) => document.querySelector(s);
+  const key = (k, on = document.activeElement) => on.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+  const press = async (s) => { const it = typeof s === 'string' ? one(s) : s; if (!it) throw new Error('missing ' + s); it.click(); await wait(); };
+  const type = async (text) => {
+    const input = one('input');
+    input.focus();
+    input.value = text;
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    await wait();
+  };
+  const total = () => one('.pager span').textContent;
+  const numbers = () => all('.register .tile').map((n) => n.textContent).join(' ');`;
+
+async function shot(name, { width, height, lang = 'en', theme = 'light', saved = courses, act, data, input }) {
+  await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 760 });
+  const values = { courses: saved, lang, theme, filters: { off: [], before: 0 }, sort: 'best' };
+  await run('localStorage.clear()');
+  await run(`Object.entries(${JSON.stringify(values)}).forEach(([k, v]) => localStorage.setItem('schedgen.' + k, JSON.stringify(v)))`);
+  // 'failed' blocks the timetable request; 'slow' holds it open.
+  if (data === 'failed') await send('Network.setBlockedURLs', { urls: ['*schedule*.json'] });
+  if (data === 'slow') await send('Fetch.enable', { patterns: [{ urlPattern: '*schedule*.json' }] });
+  const loaded = once('Page.loadEventFired');
+  await send('Page.reload');
+  await loaded;
+  if (data === 'failed') await run(`(async () => { for (let i = 0; i < 100 && !document.querySelector('.message'); i++) await new Promise((r) => setTimeout(r, 30)); })()`);
+  await run(settled);
+  if (act) {
+    const failure = await run(`(async () => { ${helpers} try { ${act} } catch (e) { return e.message; } })()`);
+    if (failure) problems.push(`${name}: ${failure}`);
+  }
+  if (input) await input();
+  await run(settled);
+  const overflow = await run('document.documentElement.scrollWidth - document.documentElement.clientWidth');
+  if (overflow > 0) problems.push(`${name}: scrolls sideways by ${overflow}px`);
+  const covered = await run(`(() => {
+    const [week, strip, main] = ['.week', '.desk .strip', '.desk > main'].map((s) => document.querySelector(s)?.getBoundingClientRect());
+    if (!week || !strip) return '';
+    if (week.bottom > strip.top + 1) return 'the week runs under the strip';
+    return innerWidth < 1180 && strip.bottom > main.bottom ? 'the strip is cut off' : '';
+  })()`);
+  if (covered) problems.push(`${name}: ${covered}`);
+  const { data: png } = await send('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(`.screens/${name}.png`, Buffer.from(png, 'base64'));
+  if (data) {
+    await send('Network.setBlockedURLs', { urls: [] });
+    await send('Fetch.disable');
+  }
+}
+
+const opened = once('Page.loadEventFired');
+await send('Page.navigate', { url });
+await opened;
+
+const desktop = { width: 1366, height: 768 };
+const phone = { width: 390, height: 844 };
+const arabicDark = { lang: 'ar', theme: 'dark' };
+// COMP2002 and ARAB1018 sit their finals together in Spring.
+const clashing = ['COMP2002', 'ARAB1018', 'MATH2107', 'PHYS2107'];
+const blockWeek = `for (const day of all('.segments [aria-pressed]')) await press(day);`;
+
+await shot('desktop', desktop);
+await shot('desktop-dark', { ...desktop, theme: 'dark' });
+await shot('desktop-ar', { ...desktop, lang: 'ar' });
+await shot('desktop-ar-dark', { ...desktop, ...arabicDark });
+await shot('desktop-large', { width: 1920, height: 1080 });
+await shot('desktop-empty', { ...desktop, saved: [] });
+await shot('narrow-desktop', { width: 1024, height: 768 });
+await shot('short-desktop', { width: 1280, height: 620 });
+await shot('tablet', { width: 820, height: 1100 });
+await shot('phone', phone);
+await shot('phone-full', { ...phone, height: 2300 });
+await shot('phone-full-ar-dark', { ...phone, height: 2300, ...arabicDark });
+await shot('phone-empty', { ...phone, saved: [] });
+await shot('phone-long-names', { width: 360, height: 1500, saved: ['CUTM6165', 'CAMS2004'] });
+await shot('desktop-long-names', { ...desktop, saved: ['CUTM6165', 'CHEM1300', 'CAMS2004'] });
+await shot('loading', { ...desktop, data: 'slow' });
+await shot('failed', { ...phone, data: 'failed' });
+await shot('failed-ar-dark', { ...desktop, data: 'failed', ...arabicDark });
+
+// Add with the keyboard, remove, add with the pointer, block a day.
+await shot('flow', {
+  ...desktop,
+  saved: [],
+  act: `
+    await type('math2107');
+    key('Enter');
+    await wait();
+    if (!one('.thumb')) return 'adding a course gave no timetables';
+    if (one('.pop')) return 'the results stayed open';
+    await press('.course > .icon');
+    if (one('.thumb')) return 'removing the course left timetables';
+    await type('math2107');
+    await press('.hits [role=option]');
+    const before = total();
+    await press('.segments [aria-pressed]');
+    if (total() === before) return 'blocking Sunday changed nothing';
+    if (!one('.shade[style*="100%"]')) return 'Sunday is not shaded';`,
+});
+await shot('search', { ...desktop, act: `await type('engl'); if (!one('.hits b').textContent.startsWith('ENGL')) return 'codes do not come first';` });
+await shot('search-suggestions', { ...desktop, saved: [], act: `await press('.message .primary'); if (!one('.hits .label')) return 'no suggestions';` });
+await shot('search-no-match', { ...desktop, act: `await type('zzzz');` });
+await shot('menu', {
+  ...desktop,
+  act: `
+    const trigger = one('.bar .menu > button');
+    trigger.focus();
+    key('ArrowDown');
+    await wait();
+    key('ArrowDown');
+    document.activeElement.click();
+    await wait();
+    if (!trigger.textContent.includes('Fewest')) return 'keyboard did not change the sort';
+    await press(trigger);`,
+});
+await shot('desktop-no-fit', { ...desktop, act: blockWeek });
+await shot('phone-preferences', { ...phone, act: `await press('.tune'); await press('.segments [aria-pressed]'); one('.preferences').scrollIntoView({ block: 'center' });` });
+await shot('phone-no-fit-ar', { ...phone, lang: 'ar', act: `await press('.tune'); ${blockWeek}; one('.message').scrollIntoView({ block: 'end' });` });
+
+// Either/or, then a section turned off.
+await shot('either-or', {
+  ...desktop,
+  saved: ['MATH2107', 'COMP2002'],
+  act: `
+    await press(all('.another')[1]);
+    if (!one('.search.tone')) return 'the search does not show the course it is for';
+    await type('engl2101');
+    key('Enter');
+    await wait();
+    if (!one('.or')) return 'the alternative was not grouped';
+    const listed = all('.register .exam').map((e) => e.textContent.match(/\\d+/)[0]).sort().join();
+    if (listed !== all('.month .has b').map((b) => b.textContent).sort().join()) return 'the calendar and the list disagree';
+    if (!one('.thumb em')) return 'thumbnails do not name the alternative';
+    await press('.course .name');
+    const before = total();
+    await press('.section [role=checkbox]');
+    if (total() === before) return 'turning a section off changed nothing';`,
+});
+await shot('either-or-search', { ...desktop, act: `await press(all('.another')[3]);` });
+await shot('phone-sections', { ...phone, saved: ['MATH2107'], act: `await press('.course .name');` });
+
+await shot('exam-warning', { ...desktop, saved: clashing });
+await shot('exam-warning-phone-ar-dark', { ...phone, height: 1300, saved: clashing, ...arabicDark });
+
+// One class: preview another section, swap to it, reload and find it again, then lock it.
+await shot('class', { ...desktop, act: `await press('.class'); if (!one('.desk .detail')) return 'pressing a class opened nothing';` });
+await shot('class-preview', {
+  ...desktop,
+  act: `await press('.class');`,
+  input: () => hover('.fits button[aria-pressed=false]'),
+});
+await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+await shot('class-swap', {
+  ...desktop,
+  act: `
+    const before = numbers();
+    await press('.class');
+    await press('.fits button[aria-pressed=false]');
+    await press('.detail header .icon');
+    if (numbers() === before) return 'swapping a section changed nothing';
+    if (document.activeElement !== one('.class')) return 'focus did not return to the class';
+    sessionStorage.setItem('swapped', numbers());`,
+});
+const again = once('Page.loadEventFired');
+await send('Page.reload');
+await again;
+await run(settled);
+const kept = await run(`(() => { ${helpers} return numbers() === sessionStorage.getItem('swapped'); })()`);
+if (!kept) problems.push('class-swap: the timetable was not there after a reload');
+await shot('class-locked', {
+  ...desktop,
+  act: `
+    await press('.class');
+    await press('.fits button[aria-pressed=false]');
+    await press('.detail footer button');
+    if (one('.detail')) return 'the panel stayed open';
+    if (!one('.class svg')) return 'the kept section is not marked';
+    if (!/^1\\//.test(one('.count span').textContent) && !all('.count span').some((n) => n.textContent.startsWith('1/'))) return 'other sections are still on';`,
+});
+await shot('class-phone', { ...phone, act: `await press('.lesson'); if (!one('dialog[open] .detail')) return 'pressing a class opened nothing';` });
+await shot('class-tablet-ar', { width: 1024, height: 768, lang: 'ar', act: `await press('.class');` });
+await shot('keys', {
+  ...desktop,
+  act: `
+    key('ArrowRight', document.body);
+    key('ArrowRight', document.body);
+    await wait();
+    if (one('.pager b').textContent !== '3') return 'arrows do not step through timetables';
+    key('/', document.body);
+    if (document.activeElement !== one('input')) return 'slash does not reach the search';`,
+});
+
+// Real Tab presses and a real pointer, so the focus ring and hover styles show.
+const tab = async (times) => {
+  for (let i = 0; i < times; i++) {
+    for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+  }
+};
+async function hover(selector) {
+  const at = await run(`(() => { const r = document.querySelector('${selector}').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
+}
+await shot('focus-and-hover', { ...desktop, input: async () => { await tab(5); await hover('.card:nth-child(3)'); } });
+
+// Text contrast, measured in both themes for all eight course colours.
+for (const theme of ['light', 'dark']) {
+  await run(`document.documentElement.dataset.theme = '${theme}'`);
+  const low = await run(`(() => {
+    const ink = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const light = (colour) => {
+      ink.clearRect(0, 0, 1, 1); ink.fillStyle = colour; ink.fillRect(0, 0, 1, 1);
+      const [r, g, b] = [...ink.getImageData(0, 0, 1, 1).data].map((v) => { v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; });
+      return .2126 * r + .7152 * g + .0722 * b;
+    };
+    const ratio = (a, b) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
+    const probe = document.body.appendChild(document.createElement('i'));
+    const read = (name) => { probe.style.color = 'var(' + name + ')'; return getComputedStyle(probe).color; };
+    const pairs = [['--ink', '--paper'], ['--dim', '--paper'], ['--dim', '--desk'], ['--dim', '--well'], ['--warn', '--warn-bg'], ['--danger', '--danger-bg'], ['--warn', '--paper'], ['--danger', '--paper']]
+      .map(([a, b]) => [a + ' on ' + b, ratio(read(a), read(b))]);
+    probe.className = 'tone';
+    for (const h of [258, 152, 88, 358, 305, 205, 42, 122]) { probe.style.setProperty('--h', h); pairs.push(['course ' + h, ratio(read('--k'), read('--c'))]); }
+    probe.remove();
+    return pairs.filter(([, r]) => r < 4.5).map(([name, r]) => name + ' ' + r.toFixed(2)).join(', ');
+  })()`);
+  if (low) problems.push(`contrast, ${theme}: ${low}`);
+}
+
+socket.close();
+browser.kill();
+await new Promise((r) => browser.once('exit', r));
+rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+await server.close();
+console.log(problems.length ? problems.join('\n') : 'Screenshots in .screens/, no problems found.');
+process.exit(problems.length ? 1 : 0);

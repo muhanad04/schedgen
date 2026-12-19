@@ -1,0 +1,28 @@
+{
+  "name": "schedgen",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test \"src/**/*.test.ts\"",
+    "test:data": "python -m unittest discover -s pipeline",
+    "typecheck": "tsc",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "screens": "vite build && node scripts/screens.mjs",
+    "check": "tsc && npm test && npm run test:data && vite build",
+    "refresh": "python pipeline/refresh.py"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vite-plugin-solid": "^2.11.17"
+  },
+  "dependencies": {
+    "solid-js": "^1.9.21"
+  }
+}
