@@ -2,15 +2,15 @@
 
 Clash-free timetables for Sultan Qaboos University students, in English and Arabic.
 
-**[Open schedgen](https://muhanad04.github.io/schedgen/)**
+**[Open schedgen](https://muhanad04.github.io/schedgen-squ/)**
 
-![A week of classes, the sections to register and every other timetable that fits](docs/screenshot.png)
+![A week of classes beside the chosen courses, with every other timetable that fits underneath](docs/screenshot.png)
 
 - Pick your courses and see every timetable that fits.
 - Undecided? Put up to five courses in one slot with **Or**.
 - Choose sections, days off and your earliest class.
 - Get warned when exams share a day or a time.
-- Copy the section numbers, or export one timetable or all of them to PDF.
+- Copy the section numbers, or export one timetable or all of them as a plain A4 page you can hand in.
 
 English and Translation students can choose their degree plan to see which electives count.
 

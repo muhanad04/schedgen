@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Course, Section } from '../../lib/data.ts';
 import { generate } from '../../lib/generate.ts';
-import { calm, credits, pick, shortName, times, withSection } from './model.ts';
+import { calm, credits, dress, pick, shortName, times, withSection } from './model.ts';
 
 const section = (number: string, room: number): Section =>
   [number, [], [], [[0, 600, 680, room, 1], [2, 600, 680, room, 1], [3, 480, 590, room, 1]], 0, 30];
@@ -53,4 +53,16 @@ test('a short name is the first and the last, with the words that belong to them
 
 test('days that share a time are written once', () => {
   assert.deepEqual(times(section('01', 1)), [['10:00–11:20', [0, 2]], ['08:00–09:50', [3]]]);
+});
+
+test('a course keeps its cloth while others come and go', () => {
+  const first = dress([['A'], ['B'], ['C']], {});
+  assert.deepEqual(first, { A: 0, B: 1, C: 2 });
+  assert.deepEqual(dress([['A'], ['C']], first), { A: 0, C: 2 });
+  assert.deepEqual(dress([['A'], ['C'], ['D']], { A: 0, C: 2 }), { A: 0, C: 2, D: 1 });
+});
+
+test('alternatives share a cloth, and no two slots do', () => {
+  assert.deepEqual(dress([['A', 'B'], ['C']], { A: 1 }), { A: 1, B: 1, C: 0 });
+  assert.deepEqual(dress([['B'], ['C']], { A: 1, B: 1, C: 0 }), { B: 1, C: 0 });
 });

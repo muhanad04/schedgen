@@ -1,6 +1,7 @@
 // Serves the built site, drives it in headless Chrome or Edge and saves screenshots to .screens/.
 // Exits with an error on a page exception, sideways scrolling or a broken flow. Run: npm run screens
-// Set CHROME to the browser's path if it is not found.
+// Set CHROME to the browser's path if it is not found. Name some shots to run only those:
+// node scripts/screens.mjs phone pdf
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,7 +18,7 @@ const exe = [
 ].find((path) => path && existsSync(path));
 if (!exe) throw new Error('No Chrome or Edge found. Set the CHROME environment variable.');
 
-const server = await preview({ preview: { port: 4317 }, logLevel: 'silent' });
+const server = await preview({ preview: { port: 4317, strictPort: false }, logLevel: 'silent' });
 const url = server.resolvedUrls.local[0];
 const profile = mkdtempSync(join(tmpdir(), 'schedgen-'));
 const browser = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
@@ -52,6 +53,9 @@ const run = (expression) =>
   send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, userGesture: true })
     .then((r) => r.result.value);
 
+const wanted = process.argv.slice(2);
+const skip = (name) => wanted.length > 0 && !wanted.some((part) => name.includes(part));
+
 await send('Runtime.enable');
 await send('Page.enable');
 await send('Network.enable');
@@ -71,6 +75,8 @@ const helpers = `
   const wait = () => new Promise((r) => setTimeout(r, 60));
   const all = (s) => [...document.querySelectorAll(s)];
   const one = (s) => document.querySelector(s);
+  // Things leave with a short movement before they are gone.
+  const gone = async (s) => { for (let i = 0; i < 20 && one(s); i++) await wait(); };
   const key = (k, on = document.activeElement) => on.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
   const press = async (s) => { const it = typeof s === 'string' ? one(s) : s; if (!it) throw new Error('missing ' + s); it.click(); await wait(); };
   const type = async (text) => {
@@ -80,10 +86,14 @@ const helpers = `
     input.dispatchEvent(new InputEvent('input', { bubbles: true }));
     await wait();
   };
-  const total = () => one('.pager span').textContent;
-  const numbers = () => all('.register .tile').map((n) => n.textContent).join(' ');`;
+  // The rolling digits live in a shadow root; the words for screen readers say the same.
+  const total = () => one('.pager .sr').textContent.replace(/^.*of /, '');
+  const shown = () => Number(one('.pager .sr').textContent.match(/\\d+/)[0]);
+  const numbers = () => all('.course .number').map((n) => n.textContent).join(' ');
+  const tab = (i) => press(all('.tabs button')[i]);`;
 
 async function shot(name, { width, height, lang = 'en', theme = 'light', saved = courses, act, data, input, plan = '', pdf }) {
+  if (skip(name)) return;
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 760 });
   const values = { courses: saved, plan, lang, theme, filters: { off: [], before: 0 }, sort: 'best' };
   await run('localStorage.clear()');
@@ -106,9 +116,9 @@ async function shot(name, { width, height, lang = 'en', theme = 'light', saved =
     const bytes = Buffer.from(file, 'base64');
     writeFileSync(`.screens/${name}.pdf`, bytes);
     // Nothing may be cut off inside a class.
-    await send('Emulation.setDeviceMetricsOverride', { width: 703, height: 1000, deviceScaleFactor: 1, mobile: false });
+    await send('Emulation.setDeviceMetricsOverride', { width: 794, height: 1123, deviceScaleFactor: 1, mobile: false });
     await send('Emulation.setEmulatedMedia', { media: 'print' });
-    const cut = await run(`[...document.querySelectorAll('.cell')].filter((c) => c.scrollHeight > c.clientHeight + 1 || c.scrollWidth > c.clientWidth + 1).map((c) => c.textContent).join(' | ')`);
+    const cut = await run(`[...document.querySelectorAll('.cell, .page')].filter((c) => c.scrollHeight > c.clientHeight + 1 || c.scrollWidth > c.clientWidth + 1).map((c) => c.textContent).join(' | ')`);
     await send('Emulation.setEmulatedMedia', { media: '' });
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 760 });
     if (cut) problems.push(`${name}: cut off in the PDF: ${cut}`);
@@ -119,7 +129,7 @@ async function shot(name, { width, height, lang = 'en', theme = 'light', saved =
   const overflow = await run('document.documentElement.scrollWidth - document.documentElement.clientWidth');
   if (overflow > 0) problems.push(`${name}: scrolls sideways by ${overflow}px`);
   const covered = await run(`(() => {
-    const [week, strip, main] = ['.week', '.desk .strip', '.desk > main'].map((s) => document.querySelector(s)?.getBoundingClientRect());
+    const [week, strip, main] = ['.week', '.desk .strip', '.stage'].map((s) => document.querySelector(s)?.getBoundingClientRect());
     if (!week || !strip) return '';
     if (week.bottom > strip.top + 1) return 'the week runs under the strip';
     return innerWidth < 1120 && strip.bottom > main.bottom ? 'the strip is cut off' : '';
@@ -142,7 +152,7 @@ const phone = { width: 390, height: 844 };
 const arabicDark = { lang: 'ar', theme: 'dark' };
 // COMP2002 and ARAB1018 sit their finals together in Spring.
 const clashing = ['COMP2002', 'ARAB1018', 'MATH2107', 'PHYS2107'];
-const blockWeek = `for (const day of all('.segments [aria-pressed]')) await press(day);`;
+const blockWeek = `await press('.tune'); for (const day of all('.segments [aria-pressed]')) await press(day);`;
 
 await shot('desktop', desktop);
 await shot('desktop-dark', { ...desktop, theme: 'dark' });
@@ -155,6 +165,9 @@ await shot('short-desktop', { width: 1280, height: 620 });
 await shot('small-desktop-ar', { width: 1200, height: 768, lang: 'ar' });
 await shot('tablet', { width: 820, height: 1100 });
 await shot('phone', phone);
+await shot('phone-courses', { ...phone, act: `await tab(0);` });
+await shot('phone-courses-ar-dark', { ...phone, ...arabicDark, act: `await tab(0);` });
+await shot('phone-small', { width: 320, height: 640 });
 await shot('phone-full', { ...phone, height: 2300 });
 await shot('phone-full-ar-dark', { ...phone, height: 2300, ...arabicDark });
 await shot('phone-empty', { ...phone, saved: [] });
@@ -173,15 +186,18 @@ await shot('flow', {
     key('Enter');
     await wait();
     if (!one('.thumb')) return 'adding a course gave no timetables';
-    if (one('.pop')) return 'the results stayed open';
-    await press('.course .icon');
+    if (one('.hits')) return 'the results stayed open';
+    await press('.course .tools .icon');
     if (one('.thumb')) return 'removing the course left timetables';
+    await press('.toast button');
+    if (!one('.thumb')) return 'undo did not bring the course back';
+    await press('.course .tools .icon');
     await type('math2107');
     await press('.hits [role=option]');
     const before = total();
     await press('.segments [aria-pressed]');
     if (total() === before) return 'blocking Sunday changed nothing';
-    if (!one('.shade[style*="100%"]')) return 'Sunday is not shaded';`,
+    if (!one('.shade.on:not(.early)')) return 'Sunday is not shaded';`,
 });
 // Smart search: a subject, then words from the title.
 await shot('search-words', {
@@ -200,9 +216,12 @@ await shot('plan', {
   ...desktop,
   saved: ['ENGL4222', 'ENGL4230'],
   act: `
+    await press('.tune');
     await press('.plan .menu > button');
     const box = one('.plan .pop').getBoundingClientRect();
+    await new Promise((r) => setTimeout(r, 400));
     if (box.top < 0 || box.right > innerWidth) return 'the plan list is cut off';
+    if (!document.elementFromPoint(box.x + 20, box.bottom - 20)?.closest('.plan .pop')) return 'the plan list is hidden';
     await press(all('.plan .pop button').find((b) => b.textContent.startsWith('English 2018')));
     if (JSON.parse(localStorage.getItem('schedgen.plan')) !== 'english-2018') return 'the plan was not kept';
     if (!one('.plan a[href$=".pdf"]')) return 'no link to the official plan';
@@ -213,21 +232,24 @@ await shot('plan', {
     await wait();
     if (one('.hits .label').textContent !== 'Department electives') return 'electives do not come first';`,
 });
-await shot('plan-menu', { ...desktop, act: `await press('.plan .menu > button');` });
+await shot('plan-menu', { ...desktop, act: `await press('.tune'); await press('.plan .menu > button');` });
 await shot('plan-phone-ar', { ...phone, lang: 'ar', plan: 'literature-2024', act: `await press('.tune'); await press('.plan .menu > button'); one('.preferences').scrollIntoView({ block: 'center' });` });
 // The PDF: one page each, in both languages, on a phone and from the dark theme.
-const printing = `window.print = () => {}; await press('.register .menu > button');`;
-await shot('pdf', { ...desktop, plan: 'english-2018', pdf: 1, act: `${printing} await press('.register .pop button');` });
-await shot('pdf-many', { ...desktop, pdf: 10, act: `${printing} await press(all('.register .pop button')[1]);` });
-await shot('pdf-all', { ...desktop, saved: ['ENGL4222', 'ENGL4230'], pdf: 14, act: `${printing} const last = all('.register .pop button').at(-1); if (last.textContent !== 'All 14 timetables') return 'cannot export them all'; await press(last);` });
-await shot('pdf-ar', { ...phone, ...arabicDark, pdf: 1, act: `${printing} await press('.register .pop button');` });
+const printing = `
+  const printed = new Promise((r) => { window.print = r; });
+  const menu = all('.actions .menu > button').find((b) => b.checkVisibility());
+  const choose = async (i) => { await press(menu); await press([...menu.parentElement.querySelectorAll('.pop button')].at(i)); await printed; };`;
+await shot('pdf', { ...desktop, plan: 'english-2018', pdf: 1, act: `${printing} await choose(0);` });
+await shot('pdf-many', { ...desktop, pdf: 10, act: `${printing} await choose(1);` });
+await shot('pdf-all', { ...desktop, saved: ['ENGL4222', 'ENGL4230'], pdf: 14, act: `${printing} await choose(-1);` });
+await shot('pdf-ar', { ...phone, ...arabicDark, pdf: 1, act: `${printing} await choose(0);` });
 await shot('pdf-long', {
   ...desktop, pdf: 1,
   saved: ['MATH2107', 'PHYS2107', 'COMP2002', 'ENGL2101', 'ARAB2032', 'THAR2012', 'HIST1010', 'SOCY1005', 'ENGL4577'],
-  act: `${printing} await press('.register .pop button');`,
+  act: `${printing} await choose(0);`,
 });
-await shot('two-exams', { ...desktop, saved: ['FPCS0101'], act: `if (all('.register .exam').length !== 2 || all('.month .has').length !== 2) return 'a second exam date is missing';` });
-await shot('export-menu', { ...desktop, act: `await press('.register .menu > button');` });
+await shot('two-exams', { ...desktop, saved: ['FPCS0101'], act: `if (all('.course .exam').length !== 2 || all('.month .has').length !== 2) return 'a second exam date is missing';` });
+await shot('export-menu', { ...desktop, act: `await press('.actions .menu > button');` });
 await shot('search', { ...desktop, act: `await type('engl'); if (!one('.hits b').textContent.startsWith('ENGL')) return 'codes do not come first';` });
 await shot('search-suggestions', { ...desktop, saved: [], act: `await press('.message .primary'); if (!one('.hits .label')) return 'no suggestions';` });
 await shot('search-arabic-in-english', {
@@ -253,8 +275,9 @@ await shot('menu', {
     await press(trigger);`,
 });
 await shot('desktop-no-fit', { ...desktop, act: blockWeek });
-await shot('phone-preferences', { ...phone, act: `await press('.tune'); await press('.segments [aria-pressed]'); one('.preferences').scrollIntoView({ block: 'center' });` });
-await shot('phone-no-fit-ar', { ...phone, lang: 'ar', act: `await press('.tune'); ${blockWeek}; one('.message').scrollIntoView({ block: 'end' });` });
+await shot('no-fit-reset', { ...desktop, act: `${blockWeek} await press('.message .primary'); if (!one('.thumb')) return 'clearing the preferences brought nothing back';` });
+await shot('phone-preferences', { ...phone, act: `await press('.tune'); await press('.segments [aria-pressed]'); if (one('.tune .badge')?.textContent !== '1') return 'a set preference is not counted'; one('.preferences').scrollIntoView({ block: 'center' });` });
+await shot('phone-no-fit-ar', { ...phone, lang: 'ar', act: `${blockWeek} all('.message').find((m) => m.checkVisibility()).scrollIntoView({ block: 'end' });` });
 
 // Either/or, then a section turned off.
 await shot('either-or', {
@@ -262,21 +285,23 @@ await shot('either-or', {
   saved: ['MATH2107', 'COMP2002'],
   act: `
     await press(all('.another')[1]);
-    if (!one('.search.tone')) return 'the search does not show the course it is for';
+    if (!one('.search.cloth')) return 'the search does not show the course it is for';
     await type('engl2101');
     key('Enter');
     await wait();
     if (!one('.or')) return 'the alternative was not grouped';
-    const listed = all('.register .exam').map((e) => e.textContent.match(/\\d+/)[0]).sort().join();
+    const listed = all('.course .exam').map((e) => e.textContent.match(/\\d+/)[0]).sort().join();
     if (listed !== all('.month .has b').map((b) => b.textContent).sort().join()) return 'the calendar and the list disagree';
     const sum = (await (await fetch('data/schedule.json')).json()).courses
-      .filter((c) => all('.register .lines b').some((b) => b.textContent === c[0])).reduce((n, c) => n + c[2], 0);
+      .filter((c) => all('.course:not(.idle) .lines > b').some((b) => b.textContent === c[0])).reduce((n, c) => n + c[2], 0);
     if (one('.facts li:last-child').textContent !== sum + ' credits') return 'credits do not match the courses to register';
     if (!one('.thumb em')) return 'thumbnails do not name the alternative';
     await press(all('.course .name')[0]);
     const before = total();
+    await press(all('.panel .segments button')[1]);
     await press('.section [role=checkbox]');
-    if (total() === before) return 'turning a section off changed nothing';`,
+    if (total() === before) return 'turning a section off changed nothing';
+    if (!one('.section.off')) return 'the section does not read as off';`,
 });
 // Up to five courses in one slot.
 await shot('or-five', {
@@ -289,22 +314,31 @@ await shot('or-five', {
       key('Enter');
       await wait();
     }
-    if (all('.card').length !== 1 || all('.course').length !== 5) return 'five alternatives do not share a slot';
+    if (all('.slot').length !== 1 || all('.course').length !== 5) return 'five alternatives do not share a slot';
     if (one('.another')) return 'a sixth is offered';
     if (one('.facts li:last-child').textContent !== '2 credits') return 'alternatives are counted together';`,
 });
 await shot('either-or-search', { ...desktop, act: `await press(all('.another')[3]);` });
-await shot('phone-sections', { ...phone, saved: ['MATH2107'], act: `await press('.course .name');` });
+await shot('phone-sections', { ...phone, saved: ['MATH2107'], act: `await tab(0); await press('.course .name'); if (!one('dialog[open] .panel')) return 'the course did not open in a sheet';` });
 
 await shot('exam-warning', { ...desktop, saved: clashing });
 await shot('exam-warning-phone-ar-dark', { ...phone, height: 1300, saved: clashing, ...arabicDark });
 
-// One class: preview another section, swap to it, reload and find it again, then lock it.
-await shot('class', { ...desktop, act: `await press('.class'); if (!one('.desk .detail')) return 'pressing a class opened nothing';` });
+// One course: preview another section, swap to it, reload and find it again, then lock it.
+await shot('class', { ...desktop, act: `await press('.class'); if (!one('.rail .panel')) return 'pressing a class opened nothing';` });
+await shot('class-all-sections', {
+  ...desktop,
+  act: `
+    await press('.class');
+    await press(all('.panel .segments button')[1]);
+    if (all('.section').length !== 25) return 'not every section is listed';
+    if (!one('.section .why')) return 'nothing says why a section does not fit';
+    if (!one('.section.out .use').disabled) return 'a section that clashes can be used';`,
+});
 await shot('class-preview', {
   ...desktop,
   act: `await press('.class');`,
-  input: () => hover('.fits button[aria-pressed=false]'),
+  input: () => hover('.use[aria-pressed=false]'),
 });
 await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
 await shot('class-swap', {
@@ -312,53 +346,56 @@ await shot('class-swap', {
   act: `
     const before = numbers();
     await press('.class');
-    await press('.fits button[aria-pressed=false]');
-    await press('.detail header .icon');
+    await press('.use[aria-pressed=false]');
+    await press('.panel header .icon');
     if (numbers() === before) return 'swapping a section changed nothing';
     if (document.activeElement !== one('.class')) return 'focus did not return to the class';
+    // A preference that still allows this timetable leaves it on show.
+    const mine = numbers();
+    await press('.tune');
+    await press('.toggle');
+    if (numbers() !== mine) return 'changing a preference threw the swap away';
+    await press('.toggle');
     sessionStorage.setItem('swapped', numbers());`,
 });
 const again = once('Page.loadEventFired');
 await send('Page.reload');
 await again;
 await run(settled);
-const kept = await run(`(() => { ${helpers} return numbers() === sessionStorage.getItem('swapped'); })()`);
+const kept = skip('class-swap') || await run(`(() => { ${helpers} return numbers() === sessionStorage.getItem('swapped'); })()`);
 if (!kept) problems.push('class-swap: the timetable was not there after a reload');
 // A press on nothing closes whatever course is open, on either side.
 await shot('leave', {
   ...desktop,
   saved: ['MATH2107', 'COMP2002'],
   act: `
-    for (const where of ['.grid', '.days', '.rail .scroll', '.answer .fits', '.detail', '.top', '.class', 'Escape']) {
+    for (const where of ['.grid', '.days', '.top', '.class', 'Escape']) {
       await press('.class');
-      if (!one('.detail') || !one('.class.faded')) return 'pressing a class did not single it out';
+      if (!one('.panel') || !one('.class.faded')) return 'pressing a class did not single it out';
       if (where === 'Escape') { key('Escape'); await wait(); } else await press(where);
-      if (one('.detail') || one('.class.faded')) return 'pressing ' + where + ' did not go back';
+      await gone('.panel');
+      if (one('.panel') || one('.class.faded')) return 'pressing ' + where + ' did not go back';
     }
-    for (const where of ['.grid', '.rail .scroll', '.answer', '.top', 'Escape']) {
-      await press('.course .name');
-      if (!one('.picker')) return 'the card did not open';
-      if (where === 'Escape') { key('Escape'); await wait(); } else await press(where);
-      if (one('.picker')) return 'pressing ' + where + ' left the card open';
-    }
+    await press('.course .name');
+    if (!one('.panel')) return 'the course did not open';
+    if (!one('.plan-side').inert) return 'the list behind the course can still be reached';
+    await press('.grid');
     await press('.another');
     await press('.grid');
-    if (one('.search.tone')) return 'the search still waits for an alternative';
-    await press('.class');
-    await press('.course .name');
-    if (one('.detail') || !one('.picker')) return 'two courses are open at once';`,
+    if (one('.search.cloth')) return 'the search still waits for an alternative';`,
 });
 await shot('class-locked', {
   ...desktop,
   act: `
     await press('.class');
-    await press('.fits button[aria-pressed=false]');
-    await press('.detail footer button');
-    if (one('.detail')) return 'the panel stayed open';
+    await press('.use[aria-pressed=false]');
+    await press('.panel footer button');
     if (!one('.class svg')) return 'the kept section is not marked';
-    if (!/^1\\//.test(one('.count').textContent)) return 'other sections are still on';`,
+    if (all('.panel [role=checkbox][aria-checked=true]').length !== 1) return 'other sections are still on';
+    await press('.panel footer button');
+    if (one('.class svg')) return 'the section stayed locked';`,
 });
-await shot('class-phone', { ...phone, act: `await press('.lesson'); if (!one('dialog[open] .detail')) return 'pressing a class opened nothing';` });
+await shot('class-phone', { ...phone, act: `await press('.lesson'); if (!one('dialog[open] .panel')) return 'pressing a class opened nothing';` });
 await shot('class-tablet-ar', { width: 1024, height: 768, lang: 'ar', act: `await press('.class');` });
 await shot('teachers', {
   ...desktop,
@@ -373,7 +410,7 @@ await shot('keys', {
     key('ArrowRight', document.body);
     key('ArrowRight', document.body);
     await wait();
-    if (one('.pager b').textContent !== '3') return 'arrows do not step through timetables';
+    if (shown() !== 3) return 'arrows do not step through timetables';
     key('/', document.body);
     if (document.activeElement !== one('input')) return 'slash does not reach the search';`,
 });
@@ -399,7 +436,7 @@ for (const lang of ['en', 'ar']) {
       await pause();
       const [box, item] = [strip, one('.thumb[aria-current=true]')].map((e) => e.getBoundingClientRect());
       if (item.left < box.left || item.right > box.right) return 'the pressed thumbnail is out of sight';
-      if (one('.pager b').textContent !== '91') return 'the wrong timetable opened';`,
+      if (shown() !== 91) return 'the wrong timetable opened';`,
   });
 }
 
@@ -413,10 +450,10 @@ async function hover(selector) {
   const at = await run(`(() => { const r = document.querySelector('${selector}').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
   await send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
 }
-await shot('focus-and-hover', { ...desktop, input: async () => { await tab(5); await hover('.card:nth-child(3)'); } });
+await shot('focus-and-hover', { ...desktop, input: async () => { await tab(5); await hover('.slot:nth-child(3)'); } });
 
 // Speed: changing a choice, stepping through timetables, and laying out every page of a big export.
-const timing = await (async () => {
+const timing = skip('speed') ? {} : await (async () => {
   await shot('speed', { ...desktop });
   return run(`(async () => { ${helpers}
     window.print = () => {};
@@ -424,8 +461,8 @@ const timing = await (async () => {
     const day = await time(() => one('.segments [aria-pressed]').click());
     one('.segments [aria-pressed]').click();
     const step = await time(() => key('ArrowRight', document.body));
-    const menu = one('.register .menu > button'); menu.click();
-    const last = all('.register .pop button').at(-1); const label = last.textContent;
+    const menu = one('.actions .menu > button'); menu.click();
+    const last = all('.actions .pop button').at(-1); const label = last.textContent;
     const pages = await time(() => last.click());
     return { day, step, pages, label, nodes: document.querySelectorAll('*').length };
   })()`);
@@ -446,10 +483,10 @@ for (const theme of ['light', 'dark']) {
     const ratio = (a, b) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
     const probe = document.body.appendChild(document.createElement('i'));
     const read = (name) => { probe.style.color = 'var(' + name + ')'; return getComputedStyle(probe).color; };
-    const pairs = [['--ink', '--paper'], ['--dim', '--paper'], ['--dim', '--desk'], ['--dim', '--well'], ['--warn', '--warn-bg'], ['--danger', '--danger-bg'], ['--warn', '--paper'], ['--danger', '--paper']]
+    const pairs = [['--ink', '--sheet'], ['--dim', '--sheet'], ['--dim', '--ground'], ['--dim', '--well'], ['--on-accent', '--accent'], ['--warn', '--warn-bg'], ['--danger', '--danger-bg'], ['--warn', '--ground'], ['--danger', '--ground'], ['--warn', '--sheet']]
       .map(([a, b]) => [a + ' on ' + b, ratio(read(a), read(b))]);
-    probe.className = 'tone';
-    for (const h of [258, 152, 88, 358, 305, 205, 42, 122, 332, 180]) { probe.style.setProperty('--h', h); pairs.push(['course ' + h, ratio(read('--k'), read('--c'))]); }
+    probe.className = 'cloth';
+    for (const h of [258, 152, 88, 358, 305, 205, 42, 122, 332, 180]) { probe.style.setProperty('--dye', h); pairs.push(['course ' + h, ratio(read('--thread'), read('--cloth'))], ['course in full dye ' + h, ratio(read('--on-dyed'), read('--dyed'))]); }
     probe.remove();
     return pairs.filter(([, r]) => r < 4.5).map(([name, r]) => name + ' ' + r.toFixed(2)).join(', ');
   })()`);

@@ -13,7 +13,14 @@ export interface FilterState {
   noExamClash?: boolean;
 }
 
+export const noFilters: FilterState = { off: [], before: 0 };
+/** How many preferences are set. */
+export const active = (filters: FilterState) => Number(filters.off.length > 0) + Number(filters.before > 0) + Number(!!filters.noExamClash);
+
+/** What a good week looks like to this student. A drawer over the week, so its effect is in sight. */
 export function Preferences(props: {
+  id: string;
+  open: boolean;
   value: FilterState;
   onChange: (value: FilterState) => void;
   plan?: Plan;
@@ -27,33 +34,37 @@ export function Preferences(props: {
   const years = (plan: Plan) => (plan.from === 2024 ? t().from2024 : plan.from === 2023 ? '2023' : '2018–2022');
 
   return (
-    <section class="preferences" aria-label={t().preferences}>
-      <div class="plan">
-        <Show when={props.plan} fallback={<p>{t().plan}</p>}>
-          {(plan) => (
-            <a href={plan().pdf} target="_blank" rel="noreferrer" title={t().viewPlan}>{t().plan}<Icon name="out" /></a>
-          )}
-        </Show>
-        <Menu end label={t().plan} value={props.plan?.id ?? ''} onChange={props.onPlan}
-          options={[['', t().noPlan], ...plans.map((plan): [string, string] => [plan.id, `${plan.name[lang()]} ${years(plan)}`])]} />
+    <section class="drawer" classList={{ open: props.open }} id={props.id} aria-label={t().preferences} inert={!props.open}>
+      <div class="preferences">
+        <div class="wish">
+          <p>{t().daysOff}</p>
+          <div class="segments" role="group" aria-label={t().daysOff}>
+            <For each={[0, 1, 2, 3, 4]}>
+              {(day) => <button aria-pressed={props.value.off.includes(day)} onClick={() => toggle(day)}>{t().day[day]}</button>}
+            </For>
+          </div>
+        </div>
+        <div class="wish">
+          <p>{t().earliest}</p>
+          <Segments label={t().earliest} value={props.value.before}
+            options={[[0, t().any], [540, '09:00'], [600, '10:00'], [720, '12:00']]}
+            onChange={(before) => set({ before })} />
+        </div>
+        <div class="wish plan">
+          <Show when={props.plan} fallback={<p>{t().plan}</p>}>
+            {(plan) => (
+              <p><a href={plan().pdf} target="_blank" rel="noreferrer" title={t().viewPlan}>{t().plan}<Icon name="out" /></a></p>
+            )}
+          </Show>
+          <Menu end label={t().plan} value={props.plan?.id ?? ''} onChange={props.onPlan}
+            options={[['', t().noPlan], ...plans.map((plan): [string, string] => [plan.id, `${plan.name[lang()]} ${years(plan)}`])]} />
+        </div>
+        <button class="wish toggle" role="switch" aria-checked={!!props.value.noExamClash}
+          onClick={() => set({ noExamClash: !props.value.noExamClash })}>
+          <span>{t().exams}</span>
+          <i class="switch" />
+        </button>
       </div>
-      <p>{t().daysOff}</p>
-      <div class="segments" role="group" aria-label={t().daysOff}>
-        <For each={[0, 1, 2, 3, 4]}>
-          {(day) => (
-            <button aria-pressed={props.value.off.includes(day)} onClick={() => toggle(day)}>{t().day[day]}</button>
-          )}
-        </For>
-      </div>
-      <p>{t().earliest}</p>
-      <Segments label={t().earliest} value={props.value.before}
-        options={[[0, t().any], [540, '09:00'], [600, '10:00'], [720, '12:00']]}
-        onChange={(before) => set({ before })} />
-      <button class="toggle" role="switch" aria-checked={!!props.value.noExamClash}
-        onClick={() => set({ noExamClash: !props.value.noExamClash })}>
-        {t().exams}
-        <i class="switch" />
-      </button>
     </section>
   );
 }

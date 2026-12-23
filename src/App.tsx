@@ -3,6 +3,7 @@ import type { Schedule, Translation } from './lib/data.ts';
 import { ScheduleTool } from './tools/schedule/Schedule.tsx';
 import { Icon } from './ui/Icon.tsx';
 import { lang, switchLang, t, termName } from './ui/i18n.ts';
+import { reduced } from './ui/motion.tsx';
 import { store, stored } from './ui/storage.ts';
 
 async function load<T>(file: string): Promise<T> {
@@ -10,6 +11,14 @@ async function load<T>(file: string): Promise<T> {
   if (!response.ok) throw new Error(`${file}: ${response.status}`);
   return response.json() as Promise<T>;
 }
+
+/** The favicon's four classes, in ink. */
+const Mark = () => (
+  <svg class="mark" viewBox="6 6 20 20" aria-hidden="true">
+    <rect x="7" y="7" width="8" height="11" rx="2" /><rect x="17" y="7" width="8" height="6" rx="2" />
+    <rect x="7" y="20" width="8" height="5" rx="2" /><rect x="17" y="15" width="8" height="10" rx="2" />
+  </svg>
+);
 
 export function App() {
   const [data] = createResource(() => load<Schedule>('schedule.json'));
@@ -25,20 +34,24 @@ export function App() {
     root.dir = lang() === 'ar' ? 'rtl' : 'ltr';
     root.dataset.theme = theme();
     // Safari colours its bars from this.
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme() === 'dark' ? '#101114' : '#f2f3f5');
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme() === 'dark' ? '#14161f' : '#f1f3f9');
   });
-  // Where the browser can, the two themes cross-fade.
-  const switchTheme = () => {
-    const change = () => store('theme', setTheme(theme() === 'dark' ? 'light' : 'dark'));
-    if (document.startViewTransition) document.startViewTransition(change);
-    else change();
+  // Where the browser can, the new theme spreads from the button, as dye does through cloth.
+  const switchTheme = async (event: MouseEvent) => {
+    const change = () => { store('theme', setTheme(theme() === 'dark' ? 'light' : 'dark')); };
+    if (!document.startViewTransition || reduced()) return change();
+    const { x, y, width, height } = (event.currentTarget as Element).getBoundingClientRect();
+    const at = `${x + width / 2}px ${y + height / 2}px`;
+    await document.startViewTransition(change).ready;
+    document.documentElement.animate({ clipPath: [`circle(0 at ${at})`, `circle(${Math.hypot(innerWidth, innerHeight)}px at ${at})`] },
+      { duration: 520, easing: 'cubic-bezier(.4, 0, .2, 1)', pseudoElement: '::view-transition-new(root)' });
   };
   const date = (iso: string) => iso.slice(0, 10).split('-').reverse().join('/');
 
   return (
     <>
       <header class="top">
-        <h1>schedgen <small>{t().forSqu}</small></h1>
+        <h1><Mark />schedgen <small>{t().forSqu}</small></h1>
         <Show when={!data.error && data()}>
           {(schedule) => (
             <p>
@@ -57,7 +70,7 @@ export function App() {
       <Switch fallback={
         <div class="skeleton" role="status">
           <span class="sr">{t().loading}</span>
-          <i /><i /><i />
+          <i /><i />
         </div>
       }>
         <Match when={data.error}>

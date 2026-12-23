@@ -1,5 +1,6 @@
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js';
 import { Icon } from './Icon.tsx';
+import { Flow } from './motion.tsx';
 
 /** A select with our own styling, or a list of actions. Escape and outside clicks close it, arrows move. */
 export function Menu<T extends string | number>(props: {
@@ -9,6 +10,8 @@ export function Menu<T extends string | number>(props: {
   onChange: (value: T) => void;
   /** Open towards the start, for a trigger at the end of its row. */
   end?: boolean;
+  /** Open upwards, for a trigger at the bottom of the page. */
+  up?: boolean;
   /** Makes it a button with this text that offers actions, with nothing selected. */
   action?: string;
 }) {
@@ -22,11 +25,11 @@ export function Menu<T extends string | number>(props: {
   onMount(() => document.addEventListener('pointerdown', outside));
   onCleanup(() => document.removeEventListener('pointerdown', outside));
 
-  const items = () => [...root.querySelectorAll<HTMLElement>('.pop > button')];
+  const items = () => [...root.querySelectorAll<HTMLElement>('.pop:not([inert]) > button')];
   // Opening moves focus to the current choice, so arrows and Enter work at once.
   const show = () => {
     setOpen(true);
-    (root.querySelector<HTMLElement>('[aria-selected="true"]') ?? items()[0])?.focus();
+    (items().find((item) => item.ariaSelected === 'true') ?? items()[0])?.focus();
   };
   const keys = (event: KeyboardEvent) => {
     if (!open()) {
@@ -54,22 +57,24 @@ export function Menu<T extends string | number>(props: {
         <span>{current()}</span>
         <Icon name="down" />
       </button>
-      <Show when={open()}>
-        <div class="pop" classList={{ end: props.end }} role={props.action ? 'menu' : 'listbox'} aria-label={props.label}>
-          <For each={props.options}>
-            {([value, text]) => (
-              // preventDefault keeps focus in place, so Safari does not close the list first.
-              <button role={props.action ? 'menuitem' : 'option'} tabindex="-1"
-                aria-selected={props.action ? undefined : value === props.value}
-                onPointerDown={(e) => e.preventDefault()}
-                onClick={() => { setOpen(false); trigger.focus(); props.onChange(value); }}>
-                {text}
-                <Show when={!props.action}><Icon name="tick" /></Show>
-              </button>
-            )}
-          </For>
-        </div>
-      </Show>
+      <Flow from={{ opacity: 0, scale: 0.96 }} to={{ opacity: 0 }} ms={160}>
+        <Show when={open()}>
+          <div class="pop" classList={{ end: props.end, up: props.up }} role={props.action ? 'menu' : 'listbox'} aria-label={props.label}>
+            <For each={props.options}>
+              {([value, text]) => (
+                // preventDefault keeps focus in place, so Safari does not close the list first.
+                <button role={props.action ? 'menuitem' : 'option'} tabindex="-1"
+                  aria-selected={props.action ? undefined : value === props.value}
+                  onPointerDown={(e) => e.preventDefault()}
+                  onClick={() => { setOpen(false); trigger.focus(); props.onChange(value); }}>
+                  {text}
+                  <Show when={!props.action}><Icon name="tick" /></Show>
+                </button>
+              )}
+            </For>
+          </div>
+        </Show>
+      </Flow>
     </div>
   );
 }

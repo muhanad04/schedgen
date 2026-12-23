@@ -1,0 +1,57 @@
+/* The PDF: an A4 page in black, set like a page of a thesis. Real print fonts, so its text stays text. */
+@font-face { font-family: Paper; src: url(../../fonts/stix-latin-400.woff2) format("woff2"); font-weight: 400; }
+@font-face { font-family: Paper; src: url(../../fonts/stix-latin-600.woff2) format("woff2"); font-weight: 600; }
+@font-face { font-family: Paper; src: url(../../fonts/amiri-arabic-400.woff2) format("woff2"); font-weight: 400; unicode-range: U+0600-06FF, U+0750-077F, U+200C-200E, U+FB50-FDFF, U+FE70-FEFC; }
+@font-face { font-family: Paper; src: url(../../fonts/amiri-arabic-700.woff2) format("woff2"); font-weight: 600; unicode-range: U+0600-06FF, U+0750-077F, U+200C-200E, U+FB50-FDFF, U+FE70-FEFC; }
+
+.paper { display: none; }
+@page { size: A4; margin: 0; }
+@media print {
+  #app > :not(.paper) { display: none !important; }
+  html, body, #app { display: block; height: auto; min-height: 0; background: #fff; }
+  .paper { display: block; color: #000; font: 9.5pt/1.35 Paper, "Times New Roman", serif; }
+  [dir="rtl"] .paper { font-size: 10.5pt; line-height: 1.5; }
+  .page { display: flex; flex-direction: column; height: 296.5mm; padding: 17mm 18mm 14mm; break-after: page; break-inside: avoid; overflow: hidden; }
+  .page:last-child { break-after: auto; }
+  .page * { letter-spacing: 0; }
+  .page > * { flex: none; }
+
+  .page header { display: flex; align-items: baseline; gap: 5mm; margin-block-end: 6mm; }
+  .page h1 { font-size: 17pt; line-height: 1.2; font-weight: 600; margin-inline-end: auto; }
+  .page header p { font-size: 11pt; }
+  .page h2 { margin-block: 7mm 2.5mm; font-size: 11pt; font-weight: 600; }
+
+  /* Three rules and no boxes. */
+  .page table { width: 100%; border-collapse: collapse; border-block: .3mm solid #000; }
+  .page :is(th, td) { padding: 1.3mm 3mm 1.3mm 0; text-align: start; vertical-align: top; font-weight: 400; }
+  [dir="rtl"] .page :is(th, td) { padding: .8mm 0 .8mm 3mm; }
+  .page :is(th, td):last-child { padding-inline-end: 0; }
+  .page th { font-weight: 600; border-block-end: .15mm solid #000; }
+  .page tfoot td { border-block-start: .15mm solid #000; }
+  .page td:last-child { white-space: nowrap; }
+  .page td > span { display: block; }
+  .page :is(th, td):nth-child(3), .page :is(th, tbody td):nth-child(4) { text-align: center; }
+  .page tfoot td:nth-child(2) { text-align: center; }
+  .page bdi[dir] { white-space: nowrap; }
+  .footnote { margin-block-start: 1.6mm; font-size: .92em; }
+
+  .page .plot { flex: 0 1 calc(var(--hours) * 14mm + 7mm); min-height: 0; display: grid; grid-template: auto minmax(0, 1fr) / 11mm minmax(0, 1fr); }
+  .heads { grid-column: 2; display: grid; grid-template-columns: repeat(var(--days), minmax(0, 1fr)); text-align: center; }
+  .heads b { padding-block-end: 1.2mm; }
+  .times { position: relative; font-size: 8pt; }
+  .times span { position: absolute; inset-inline-end: 2mm; translate: 0 -50%; }
+  .cells { position: relative; border: .2mm solid #000; }
+  .cells i { position: absolute; border: 0 solid #999; }
+  .cells .line { inset-inline: 0; border-block-start-width: .1mm; border-color: #bbb; }
+  .cells .column { inset-block: 0; border-inline-start-width: .1mm; }
+  .cell { position: absolute; width: calc(100% / var(--days) + .2mm); margin-inline-start: -.1mm; padding: .8mm 1mm; display: flex; flex-flow: row wrap; place-content: center; column-gap: 1.6mm; text-align: center; overflow: hidden; background: #fff; border: .2mm solid #000; font-size: 8.5pt; line-height: 1.25; container-type: size;
+    /* Browsers leave backgrounds out by default, and the lines behind would run through the words. */
+    -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .cell > * { flex: none; width: 100%; }
+  .cell b { font-size: 9.5pt; font-weight: 600; }
+  /* A short class says when and where on one line. */
+  @container (max-height: 12mm) { .cell > span { width: auto; } .cell .building { display: none; } }
+
+  .page footer { margin-block-start: auto; padding-block-start: 4mm; font-size: 8pt; }
+  [dir="rtl"] .page footer { font-size: 9pt; }
+}

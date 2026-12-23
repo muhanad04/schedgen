@@ -1,27 +1,30 @@
-import { batch, createEffect, createMemo, createSignal, getOwner, onCleanup, onMount, runWithOwner, Show } from 'solid-js';
-import type { Meeting, Schedule, Translation } from '../../lib/data.ts';
-import { type Block, fitsBeside, generate, type Option } from '../../lib/generate.ts';
+import { batch, createMemo, createSignal, getOwner, onCleanup, onMount, runWithOwner, Show } from 'solid-js';
+import type { Schedule, Translation } from '../../lib/data.ts';
+import type { Option } from '../../lib/generate.ts';
+import { Count } from '../../ui/Count.tsx';
 import { Icon } from '../../ui/Icon.tsx';
-import { creditCount, dayCount, lang, t, termName } from '../../ui/i18n.ts';
+import { creditCount, dayCount, formatDate, lang, t, termName } from '../../ui/i18n.ts';
 import { Menu } from '../../ui/Menu.tsx';
+import { Flow } from '../../ui/motion.tsx';
 import { Sheet } from '../../ui/Sheet.tsx';
 import { store, stored } from '../../ui/storage.ts';
+import { Toast } from '../../ui/Toast.tsx';
+import { Actions } from './Actions.tsx';
 import { Agenda } from './Agenda.tsx';
+import { cloth } from './cloth.ts';
 import { type Names, NamesContext, type Timetable } from './context.ts';
+import { Course } from './Course.tsx';
 import { Courses } from './Courses.tsx';
-import { Detail } from './Detail.tsx';
-import { calm, clock, credits, inHours, isOnline, pick, preferences, shortName, type Sort, stats, withSection } from './model.ts';
-import { type Page, Paper } from './Paper.tsx';
+import { Exams } from './Exams.tsx';
+import { calm, clock, credits, inHours, isOnline, shortName, stats } from './model.ts';
+import { loadPaperFonts, type Page, Paper } from './Paper.tsx';
+import { createPlanner } from './planner.ts';
 import { listed, plans, roleOf } from './plans.ts';
-import { type FilterState, Preferences } from './Preferences.tsx';
-import { ExamCalendar, ExamWarnings, Register } from './Register.tsx';
+import { active, noFilters, Preferences } from './Preferences.tsx';
 import { Search } from './Search.tsx';
 import { searcher } from './search.ts';
 import { Strip } from './Strip.tsx';
 import { Week } from './Week.tsx';
-
-/** How many timetables are kept, best first. Enough to browse or print them all in nearly every case. */
-const keep = 1000;
 
 /** A memo that waits until it is first read. */
 function lazy<T>(make: () => T) {
@@ -41,91 +44,12 @@ function matches(query: string) {
 }
 
 export function ScheduleTool(props: { data: Schedule; arabic?: Translation; onArabic: () => void }) {
-  const byCode = new Map(props.data.courses.map((course, i) => [course[0], i]));
-  const online = (m: Meeting) => isOnline(props.data, m);
+  const planner = createPlanner(props.data);
+  const { slots, filters, result, list, at, current, go } = planner;
   const translated = () => (lang() === 'ar' ? props.arabic : undefined);
   const phone = matches('(max-width: 760px)');
-  const roomy = matches('(min-width: 1120px)');
-
-  // Each slot is one course, or alternatives. Courses dropped from a newer timetable are forgotten.
-  const saved = stored<string[][]>('slots', stored<string[]>('courses', []).map((code) => [code]));
-  const [slots, setSlots] = createSignal(
-    saved.map((slot) => slot.filter((code) => byCode.has(code))).filter((slot) => slot.length),
-  );
-  const [off, setOff] = createSignal(stored<Record<string, string[]>>('off', {}));
-  const [filters, setFilters] = createSignal(stored<FilterState>('filters', { off: [], before: 0 }));
-  const [sort, setSort] = createSignal(stored<Sort>('sort', 'best'));
-  const [open, setOpen] = createSignal('');
-  const [alternativeFor, setAlternativeFor] = createSignal<number>();
-  const picked = () => slots().flat().map((code) => byCode.get(code)!);
-  const sectionsOf = (code: string) => props.data.courses[byCode.get(code)!][6];
-
-  const result = createMemo(() => {
-    const { off: days, before, noExamClash } = filters();
-    const blocked: Block[] = days.map((day) => ({ day, start: 0, end: 1440 }));
-    if (before) for (let day = 0; day < 7; day++) blocked.push({ day, start: 0, end: before });
-    const choices = slots().map((slot) => slot.map((code) => props.data.courses[byCode.get(code)!]));
-    return generate(choices, { blocked, excluded: off(), avoidExamClashes: noExamClash }, preferences[sort()],
-      (m) => !online(m), { keep });
-  });
-
-  // The engine numbers choices by slot; views need the dataset index.
-  const named = (option: Option): Option => ({ ...option, course: byCode.get(option.code)! });
-  const list = createMemo<Timetable[]>(() => {
-    const { best, options } = result();
-    return best.map((picks) => picks.map((i, slot) => named(options[slot][i])));
-  });
-
-  // The timetable on show: one of the list, or one the student put together by swapping sections.
-  // `at` is -1 when that one is not in the list.
-  const [at, setAt] = createSignal(0);
-  const [own, setOwn] = createSignal<Timetable>();
-  const current = () => own() ?? list()[at()];
-  const [preview, setPreview] = createSignal<Timetable>();
-  const [lit, setLit] = createSignal<number>();
-
-  const go = (index: number) => batch(() => { setOwn(); setPreview(); setAt(index); });
-  const show = (chosen: Timetable) => batch(() => {
-    setPreview();
-    setOwn(chosen);
-    setAt(list().findIndex((entry) => entry.every((option, slot) =>
-      option.code === chosen[slot].code && option.sections.some((s) => s[0] === chosen[slot].sections[0][0]))));
-  });
-  const fits = (option: Option, slot: number, chosen: Timetable) =>
-    fitsBeside(option, chosen.filter((_, i) => i !== slot), !!filters().noExamClash);
-  /** Finds a timetable again from its section numbers, if it is still allowed. */
-  const restore = (picks: string[]) => {
-    const { options } = result();
-    if (!picks.length || picks.length !== options.length) return;
-    const chosen: Timetable = [];
-    for (const [slot, key] of picks.entries()) {
-      const [code, number] = key.split('-');
-      const option = options[slot].find((o) => o.code === code && o.sections.some((s) => s[0] === number));
-      if (!option) return;
-      chosen.push(named(withSection(option, number)));
-    }
-    if (chosen.every((option, slot) => fits(option, slot, chosen))) show(chosen);
-  };
-  restore(stored<string[]>('chosen', []));
-  createEffect(() => store('chosen', current()?.map(pick) ?? []));
-
-  // Any change to the inputs returns to the best timetable.
-  const changeSlots = (next: string[][]) =>
-    batch(() => { go(0); setDetail(); setLit(); setAlternativeFor(); store('slots', setSlots(next)); });
-  const changeOff = (code: string, numbers: string[]) =>
-    batch(() => { go(0); store('off', setOff({ ...off(), [code]: numbers })); });
-  const changeFilters = (next: FilterState) => batch(() => { go(0); store('filters', setFilters(next)); });
-  const changeSort = (next: Sort) => batch(() => { go(0); store('sort', setSort(next)); });
-  const add = (course: number) => {
-    const code = props.data.courses[course][0];
-    const slot = alternativeFor();
-    changeSlots(slot === undefined ? [...slots(), [code]] : slots().map((s, i) => (i === slot ? [...s, code] : s)));
-  };
-  const remove = (code: string) => batch(() => {
-    changeOff(code, []);
-    // Untouched slots keep their identity, so only the changed card is redrawn.
-    changeSlots(slots().map((s) => (s.includes(code) ? s.filter((c) => c !== code) : s)).filter((s) => s.length));
-  });
+  /** On a phone, one of the two halves of the page is in sight. */
+  const [tab, setTab] = createSignal<'courses' | 'week'>(slots().length ? 'week' : 'courses');
 
   const names: Names = {
     code: (i) => props.data.courses[i][0],
@@ -134,7 +58,8 @@ export function ScheduleTool(props: { data: Schedule; arabic?: Translation; onAr
       ids.map((id) => translated()?.instructors[id] || calm(props.data.instructors[id])).join(lang() === 'ar' ? '، ' : ', '),
     teacher: ([first, ...more]) => (first === undefined ? ''
       : shortName(translated()?.instructors[first] || props.data.instructors[first]) + (more.length ? ` +${more.length}` : '')),
-    place: (m) => (online(m) ? t().online : props.data.rooms[m[3]][1]),
+    cloth: (slot) => cloth(planner.clothOf(slot)),
+    place: (m) => (planner.online(m) ? t().online : props.data.rooms[m[3]][1]),
   };
 
   const [planId, setPlanId] = createSignal(stored('plan', ''));
@@ -145,69 +70,63 @@ export function ScheduleTool(props: { data: Schedule; arabic?: Translation; onAr
   };
 
   const facts = (chosen: Timetable) => {
-    const { days, gap, start } = stats(chosen, online);
+    const { days, gap, start } = stats(chosen, planner.online);
     const total = credits(chosen, props.data.courses);
     return [dayCount(days), `${inHours(gap)} ${t().hours} ${t().gap}`,
       start === null ? t().online : `${t().from} ${clock(start)}`, ...(total ? [creditCount(total)] : [])];
   };
+  const found = () => `${result().total.toLocaleString('en')}${result().truncated ? '+' : ''}`;
 
-  // The class being looked at, and what had focus before it.
-  const [detail, setDetail] = createSignal<number>();
+  // The course being looked at, and what had focus before it.
+  const [open, setOpen] = createSignal('');
+  const [preview, setPreview] = createSignal<Timetable>();
+  const [lit, setLit] = createSignal<number>();
+  const [alternativeFor, setAlternativeFor] = createSignal<number>();
   let trigger: HTMLElement | undefined;
-  const look = (slot: number, from: HTMLElement) => {
-    if (detail() === slot) return leave();
+  const look = (code: string, from: HTMLElement) => {
+    if (open() === code) return leave();
     trigger = from;
-    setLit();
-    setDetail(slot);
+    batch(() => { setLit(); setPreview(); setOpen(code); });
   };
   const leave = () => {
-    batch(() => { setDetail(); setPreview(); });
+    batch(() => { setOpen(''); setPreview(); });
     if (trigger?.isConnected) trigger.focus({ preventScroll: true });
   };
-  const beside = createMemo(() => {
-    const slot = detail();
-    const chosen = current();
-    if (slot === undefined || !chosen?.[slot]) return [];
-    return result().options[slot]
-      .filter((option) => fits(option, slot, chosen))
-      .flatMap((option) => option.sections.map((s) => named(withSection(option, s[0]))))
-      .sort((a, b) => pick(a).localeCompare(pick(b)));
-  });
-  const swapped = (slot: number, option: Option) => current()!.map((o, i) => (i === slot ? option : o));
-  const detailView = (slot: number, close: () => void) => (
-    <Show when={current()?.[slot]}>
-      {(option) => {
-        const code = () => option().code;
-        const number = () => option().sections[0][0];
+  const using = (code: string) => {
+    const option = current()?.[planner.slotOf(code)];
+    return option?.code === code ? option.sections[0][0] : undefined;
+  };
+  const remove = (code: string) => batch(() => { leave(); setLit(); setAlternativeFor(); planner.remove(code); });
+  const alternative = (slot: number) => batch(() => { leave(); setTab('courses'); setAlternativeFor(slot); });
+
+  const panel = (close: () => void) => (
+    <Show when={planner.slotOf(open()) >= 0 && open()} keyed>
+      {(code) => {
+        const slot = () => planner.slotOf(code);
+        const course = planner.index(code);
         return (
-          <Detail option={option()} slot={slot} role={roleName(option().course)} fits={beside()} narrowed={!!off()[code()]?.length} onClose={close}
-            onPreview={(other) => setPreview(other && swapped(slot, other))}
-            onSwap={(other) => { show(swapped(slot, other)); if (!roomy()) close(); }}
-            onKeep={() => {
-              const picks = current()!.map(pick);
-              changeOff(code(), sectionsOf(code()).map((s) => s[0]).filter((n) => n !== number()));
-              restore(picks);
-              close();
+          <Course code={code} title={names.title(course)} slot={slot()} sections={planner.sectionsOf(code)} using={using(code)}
+            about={[creditCount(props.data.courses[course][2]), roleName(course)].filter(Boolean).join(' · ')}
+            placed={!!current()} standing={(number) => planner.standing(code, number)} off={planner.off()[code] ?? []}
+            locked={planner.locked(code)} sheet={phone()} onClose={close}
+            onPreview={(option?: Option) => setPreview(option && planner.swapped(option))}
+            onUse={(option) => {
+              const next = planner.swapped(option);
+              batch(() => { setPreview(); if (next) planner.show(next); });
+              if (phone()) close();
             }}
-            onHide={() => changeOff(code(), [...(off()[code()] ?? []), number()])}
-            onAllow={() => {
-              const picks = current()!.map(pick);
-              changeOff(code(), []);
-              restore(picks);
-            }} />
+            onAllow={(numbers) => planner.allow(code, numbers)} onKeep={(number) => planner.keepOnly(code, number)}
+            onAlternative={slots()[slot()]?.length < 5 ? () => alternative(slot()) : undefined}
+            onRemove={() => remove(code)} />
         );
       }}
     </Show>
   );
-  const locked = (slot: number) => {
-    const code = current()?.[slot]?.code;
-    return !!code && sectionsOf(code).length > 1 && sectionsOf(code).length - (off()[code]?.length ?? 0) === 1;
-  };
 
   let input: HTMLInputElement | undefined;
   const tagged = (flag: number) => props.data.courses.flatMap((course, i) => (course[5] & flag ? [i] : []));
   const university = { requirements: tagged(4), electives: tagged(2) };
-  const offered = (wanted: string[]) => wanted.flatMap((code) => byCode.get(code) ?? []).sort((a, b) => a - b);
+  const offered = (wanted: string[]) => wanted.filter(planner.has).map(planner.index).sort((a, b) => a - b);
   const suggested = createMemo((): [string, number[]][] => {
     const own = plan();
     return [
@@ -223,29 +142,16 @@ export function ScheduleTool(props: { data: Schedule; arabic?: Translation; onAr
   });
   const finder = lazy(() => searcher(props.data.courses.map((course, i) =>
     ({ code: course[0], titles: [course[1], props.arabic?.courses[i] ?? ''] }))));
-  const search = () => (
-    <Search find={(query) => finder()(query)} onArabic={props.onArabic}
-      arabic={(i) => props.arabic?.courses[i] ?? ''} role={roleName} picked={picked()} onAdd={add} ref={(el) => (input = el)}
-      suggested={suggested()}
-      alternative={alternativeFor() === undefined ? undefined
-        : { slot: alternativeFor()!, to: slots()[alternativeFor()!]?.join(' / ') ?? '' }}
-      onCancel={() => setAlternativeFor()} />
-  );
-  const courses = () => (
-    <Courses slots={slots()} find={(code) => byCode.get(code)!} sections={sectionsOf} off={off()}
-      counts={result().counts} total={result().total} onSections={changeOff} onRemove={remove} onAlternative={setAlternativeFor} onLit={setLit}
-      open={open()} onOpen={(code) => batch(() => { setOpen(code); setDetail(); setPreview(); })} />
-  );
 
-  // Back to the plain timetable: no class singled out, no card open, no alternative being chosen.
+  // Back to the plain timetable: no course singled out, no alternative being chosen.
   const settle = () => {
-    if (detail() !== undefined) leave();
-    batch(() => { setOpen(''); setAlternativeFor(); });
+    if (open()) leave();
+    setAlternativeFor();
   };
   // A press on nothing in particular, anywhere on the page, does that.
   const away = (event: MouseEvent) => {
     const target = event.target as Element;
-    if (!target.isConnected || target.closest('button, a, input, .card, .pop, .detail header, dialog')) return;
+    if (!target.isConnected || target.closest('button, a, input, .slot, .pop, .drawer, .panel, .toast, dialog')) return;
     if (!getSelection()?.toString()) settle();
   };
   onMount(() => document.addEventListener('click', away));
@@ -257,6 +163,7 @@ export function ScheduleTool(props: { data: Schedule; arabic?: Translation; onAr
     if (event.ctrlKey || event.metaKey || event.altKey || target.closest('input, .menu, dialog, [role=radiogroup]')) return;
     if (event.key === '/') {
       event.preventDefault();
+      setTab('courses');
       return input?.focus();
     }
     if (event.key === 'Escape') return settle();
@@ -269,33 +176,39 @@ export function ScheduleTool(props: { data: Schedule; arabic?: Translation; onAr
   onMount(() => document.addEventListener('keydown', shortcuts));
   onCleanup(() => document.removeEventListener('keydown', shortcuts));
 
-  const bar = (chosen: () => Timetable) => (
+  const [tuning, setTuning] = createSignal(stored('tuning', false));
+  const tune = () => store('tuning', setTuning(!tuning()));
+  const wishes = () => active(filters());
+
+  const bar = () => (
     <div class="bar">
-      <div class="pager">
-        <button class="icon" aria-label={t().prev} disabled={at() <= 0} onClick={() => go(at() - 1)}>
-          <Icon name="left" flip />
-        </button>
-        <p aria-live="polite">
-          <Show when={at() >= 0} fallback={<b class="own">{t().yours}</b>}>
-            <Show when={at() + 1} keyed>{(n) => <b>{n}</b>}</Show>
-          </Show>
-          <span>{t().of} {result().total.toLocaleString('en')}{result().truncated ? '+' : ''}</span>
-        </p>
-        <button class="icon" aria-label={t().next} disabled={at() >= list().length - 1} onClick={() => go(at() + 1)}>
-          <Icon name="right" flip />
-        </button>
-      </div>
-      <ul class="facts">{facts(preview() ?? chosen()).map((fact) => <li>{fact}</li>)}</ul>
-      <Menu end label={t().sort} value={sort()} onChange={changeSort}
-        options={[['best', t().best], ['fewest', t().fewest], ['late', t().late], ['gaps', t().gaps]]} />
+      <Show when={current()}>
+        {(chosen) => (
+          <>
+            <div class="pager">
+              <button class="icon" aria-label={t().prev} disabled={at() <= 0} onClick={() => go(at() - 1)}>
+                <Icon name="left" flip />
+              </button>
+              <p>
+                <Show when={at() >= 0} fallback={<b class="own" aria-hidden="true">{t().yours}</b>}><b><Count value={at() + 1} /></b></Show>
+                <span aria-hidden="true">{t().of} <Count value={result().total} suffix={result().truncated ? '+' : ''} /></span>
+                <span class="sr" aria-live="polite">{at() >= 0 ? `${t().timetable} ${at() + 1}` : t().yours} {t().of} {found()}</span>
+              </p>
+              <button class="icon" aria-label={t().next} disabled={at() >= list().length - 1} onClick={() => go(at() + 1)}>
+                <Icon name="right" flip />
+              </button>
+            </div>
+            <ul class="facts">{facts(preview() ?? chosen()).map((fact) => <li>{fact}</li>)}</ul>
+            <Menu end label={t().sort} value={planner.sort()} onChange={planner.changeSort}
+              options={[['best', t().best], ['fewest', t().fewest], ['late', t().late], ['gaps', t().gaps]]} />
+          </>
+        )}
+      </Show>
+      <button class="soft tune" aria-label={t().preferences} aria-expanded={tuning()} aria-controls="preferences" onClick={tune}>
+        <Icon name="tune" /><span>{t().preferences}</span>
+        <Show when={wishes()}>{(count) => <b class="badge">{count()}</b>}</Show>
+      </button>
     </div>
-  );
-  const strip = () => (
-    <Strip list={list()} at={at()} summary={(chosen) => facts(chosen).join(', ')}
-      mixed={(slot) => slots()[slot]?.length > 1} onPick={go} />
-  );
-  const notice = () => (
-    <Show when={result().truncated}><p class="notice"><Icon name="alert" />{t().truncated}</p></Show>
   );
 
   const why = () => {
@@ -317,6 +230,9 @@ export function ScheduleTool(props: { data: Schedule; arabic?: Translation; onAr
           <Icon name="plus" />{t().add}
         </button>
       </Show>
+      <Show when={slots().length && wishes()}>
+        <button class="primary" onClick={() => planner.changeFilters(noFilters)}>{t().reset}</button>
+      </Show>
     </div>
   );
 
@@ -325,11 +241,12 @@ export function ScheduleTool(props: { data: Schedule; arabic?: Translation; onAr
   let exporting = false;
   const screenTitle = document.title;
   const onPage = () => [{ chosen: current()!, index: at() }];
-  const exportPdf = (count: number) => {
+  const exportPdf = async (count: number) => {
     exporting = true;
     setPages(count === 1 ? onPage() : list().slice(0, count).map((chosen, index) => ({ chosen, index })));
+    await loadPaperFonts();
     // Browsers name the file after the page.
-    document.title = `schedgen ${props.data.term.replace('/', '-')}${count === 1 ? '' : `, ${count}`}`;
+    document.title = `${t().classTimetable} ${props.data.term.replace('/', '-')}${count === 1 ? '' : `, ${count}`}`;
     print();
   };
   // Ctrl+P prints the timetable on show.
@@ -343,94 +260,77 @@ export function ScheduleTool(props: { data: Schedule; arabic?: Translation; onAr
   };
   onMount(() => { addEventListener('beforeprint', beforePrint); addEventListener('afterprint', afterPrint); });
   onCleanup(() => { removeEventListener('beforeprint', beforePrint); removeEventListener('afterprint', afterPrint); });
-  const backups = (chosen: Timetable) => chosen.map((mine, slot) =>
-    result().options[slot].filter((o) => o.code === mine.code && fits(o, slot, chosen))
-      .flatMap((o) => o.sections.map((s) => s[0])).filter((number) => number !== mine.sections[0][0]).sort());
-
-  const answer = (chosen: () => Timetable) => (
-    <>
-      <ExamWarnings chosen={chosen()} />
-      <Register chosen={chosen()} onPick={look} onLit={setLit} count={list().length} complete={list().length === result().total}
-        onExport={exportPdf} />
-      <ExamCalendar chosen={chosen()} />
-    </>
+  const actions = (chosen: Timetable) => (
+    <Actions chosen={chosen} count={list().length} complete={list().length === result().total}
+      onExport={exportPdf} onReady={loadPaperFonts} />
   );
-
-  const tuner = () => (
-    <Preferences value={filters()} onChange={changeFilters} plan={plan()}
-      onPlan={(id) => store('plan', setPlanId(id))} />
-  );
-  const [tuning, setTuning] = createSignal(false);
-  const tuned = () => filters().off.length || filters().before || filters().noExamClash;
 
   return (
     <NamesContext.Provider value={names}>
-      <Show when={phone()} fallback={
-        <div class="desk">
-          <aside class="rail">
-            {search()}
-            <div class="scroll">{courses()}</div>
-            {tuner()}
-          </aside>
-          <main classList={{ empty: !current() }}>
-            <Show when={current()} fallback={
-              <>
-                <Week chosen={[]} filters={filters()} />
-                {message()}
-              </>
-            }>
-              {(chosen) => (
-                <>
-                  {bar(chosen)}
-                  {notice()}
-                  <Week chosen={preview() ?? chosen()} filters={filters()} lit={detail() ?? lit()} locked={locked} onPick={look} />
-                  {strip()}
-                </>
-              )}
-            </Show>
-          </main>
-          <Show when={current()}>
-            {(chosen) => (
-              <aside class="answer">
-                <Show when={roomy() && detail() !== undefined} fallback={answer(chosen)}>
-                  {detailView(detail()!, leave)}
-                </Show>
-              </aside>
-            )}
-          </Show>
-        </div>
-      }>
-        <main class="pocket">
-          {search()}
-          {courses()}
-          <Show when={tuning()}>{tuner()}</Show>
-          <button class="tune" aria-expanded={tuning()} onClick={() => setTuning(!tuning())}>
-            {t().preferences}
-            <Show when={tuned()}><i /></Show>
-            <Icon name="down" />
-          </button>
+      <main class="desk" data-tab={tab()}>
+        <aside class="rail" aria-label={t().courses}>
+          <div class="plan-side" classList={{ behind: !phone() && !!open() }} inert={!phone() && !!open()}>
+            <Search find={(query) => finder()(query)} onArabic={props.onArabic}
+              arabic={(i) => props.arabic?.courses[i] ?? ''} role={roleName} picked={slots().flat().map(planner.index)}
+              onAdd={(course) => { const slot = alternativeFor(); setAlternativeFor(); planner.add(course, slot); }}
+              ref={(el) => (input = el)} suggested={suggested()}
+              alternative={alternativeFor() === undefined ? undefined
+                : { slot: alternativeFor()!, to: slots()[alternativeFor()!]?.join(' / ') ?? '' }}
+              onCancel={() => setAlternativeFor()} />
+            <div class="scroll">
+              <Courses slots={slots()} keys={slots().map((_, slot) => planner.clothOf(slot))} chosen={current()} find={planner.index} counts={result().counts} onOpen={look}
+                onRemove={remove} onAlternative={alternative} onLit={setLit}>
+                <Show when={current()}>{(chosen) => <Exams chosen={chosen()} />}</Show>
+              </Courses>
+              <Show when={phone() && !current()}>{message()}</Show>
+            </div>
+            <Show when={current()}>{(chosen) => actions(chosen())}</Show>
+          </div>
+          <Flow from={{ opacity: 0, translate: lang() === 'ar' ? '-32px 0' : '32px 0' }}>
+            <Show when={!phone() && open()}>{panel(leave)}</Show>
+          </Flow>
+        </aside>
+
+        <section class="stage" classList={{ empty: !current() }} aria-label={t().timetable}>
+          <Show when={slots().length}>{bar()}</Show>
+          <Preferences id="preferences" open={tuning() && !!slots().length} value={filters()} onChange={planner.changeFilters} plan={plan()}
+            onPlan={(id) => store('plan', setPlanId(id))} />
+          <Show when={result().truncated && current()}><p class="notice"><Icon name="alert" />{t().truncated}</p></Show>
+          <Week chosen={preview() ?? current() ?? []} filters={filters()} sample={!slots().length} locked={planner.locked}
+            lit={open() ? planner.slotOf(open()) : lit()} alone={!!open()} onPick={look} />
           <Show when={current()} fallback={message()}>
-            {(chosen) => (
-              <>
-                {bar(chosen)}
-                {strip()}
-                {notice()}
-                {answer(chosen)}
-                <Agenda chosen={chosen()} onPick={look} />
-              </>
-            )}
+            <Strip list={list()} at={at()} summary={(chosen) => facts(chosen).join(', ')}
+              mixed={(slot) => slots()[slot]?.length > 1} onPick={go} />
+            <Show when={phone()}>
+              {actions(current()!)}
+              <Agenda chosen={current()!} onPick={look} />
+            </Show>
           </Show>
-        </main>
+        </section>
+      </main>
+
+      <nav class="tabs" aria-label="schedgen">
+        <button aria-current={tab() === 'courses' ? 'page' : undefined} onClick={() => { settle(); setTab('courses'); scrollTo(0, 0); }}>
+          <Icon name="list" />{t().courses}
+        </button>
+        <button aria-current={tab() === 'week' ? 'page' : undefined} onClick={() => { settle(); setTab('week'); scrollTo(0, 0); }}>
+          <Icon name="week" />{t().timetable}
+          <Show when={slots().length}><span class="badge"><Count value={result().total} suffix={result().truncated ? '+' : ''} /></span></Show>
+        </button>
+      </nav>
+
+      <Show when={phone() && open()}>
+        <Sheet label={open()} onClose={leave}>{(shut) => panel(shut)}</Sheet>
       </Show>
-      <Show when={!roomy() && current() && detail() !== undefined}>
-        <Sheet label={current()![detail()!]?.code ?? ''} onClose={leave}>
-          {detailView(detail()!, leave)}
-        </Sheet>
-      </Show>
-      <Paper pages={pages()} total={`${result().total.toLocaleString('en')}${result().truncated ? '+' : ''}`}
-        term={termName(props.data.term)} date={props.data.fetched.slice(0, 10).split('-').reverse().join('/')}
-        facts={facts} credits={(option) => props.data.courses[option.course][2]} role={(option) => roleName(option.course)}
-        building={(room) => (isOnline(props.data, [0, 0, 0, room, 0]) ? '' : props.data.rooms[room][0])} backups={backups} />
+      <Flow from={{ opacity: 0, translate: '0 16px' }}>
+        <Show when={planner.removed()} keyed>
+          {(last) => <Toast text={t().removed(last.code)} action={t().undo} onAction={last.undo} onDone={planner.forget} />}
+        </Show>
+      </Flow>
+      <Paper pages={pages()} term={termName(props.data.term)}
+        date={formatDate(Number(props.data.fetched.slice(0, 10).replaceAll('-', '')), { day: 'numeric', month: 'long', year: 'numeric' })}
+        credits={(option) => props.data.courses[option.course][2]}
+        building={(room) => (isOnline(props.data, [0, 0, 0, room, 0]) ? '' : props.data.rooms[room][0])} />
     </NamesContext.Provider>
   );
 }
