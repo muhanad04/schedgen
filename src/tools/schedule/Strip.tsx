@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, on, Show } from 'solid-js';
 import { examWarnings } from '../../lib/generate.ts';
 import { Icon } from '../../ui/Icon.tsx';
-import { t } from '../../ui/i18n.ts';
+import { lang, t } from '../../ui/i18n.ts';
 import { reduced } from '../../ui/motion.tsx';
 import { type Timetable, useNames } from './context.ts';
 
@@ -20,9 +20,9 @@ export function Strip(props: {
   let root!: HTMLDivElement;
   const [shown, setShown] = createSignal(page);
   const thumbs = () => root.querySelectorAll<HTMLElement>('.thumb');
-  // Centres the current one when it or the list changes, and never when more are drawn:
+  // Centres the current one when it, the list or the reading direction changes, and never when more are drawn:
   // that would pull the strip back from where the reader scrolled.
-  createEffect(on([() => props.at, () => props.list], ([index, list], before) => {
+  createEffect(on([() => props.at, () => props.list, lang], ([index, list], before) => {
     if (list !== before?.[1]) setShown(page);
     if (index < 0) return;
     setShown((count) => Math.max(count, index + 1));
