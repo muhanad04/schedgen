@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js';
 import { Icon } from '../../ui/Icon.tsx';
 import { t } from '../../ui/i18n.ts';
-import { tone, useNames } from './context.ts';
+import { useNames } from './context.ts';
 
 export function Search(props: {
   /** Courses that answer a query, best first. */
@@ -67,7 +67,7 @@ export function Search(props: {
   };
 
   return (
-    <div class="search" classList={{ tone: !!props.alternative }} style={tone(props.alternative?.slot ?? 0)}
+    <div class="search" classList={{ cloth: !!props.alternative }} style={names.cloth(props.alternative?.slot ?? 0)}
       onFocusOut={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) close(); }}>
       <Icon name={props.alternative ? 'or' : 'find'} />
       <input ref={(el) => { input = el; props.ref(el); }} autocapitalize="off" autocorrect="off" spellcheck={false}

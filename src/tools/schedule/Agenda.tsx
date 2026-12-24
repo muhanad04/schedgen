@@ -1,10 +1,10 @@
 import { For, Show } from 'solid-js';
 import { t } from '../../ui/i18n.ts';
-import { type Timetable, tone, useNames } from './context.ts';
+import { type Timetable, useNames } from './context.ts';
 import { clock, inHours } from './model.ts';
 
 /** The week as a day-by-day list, for phones. */
-export function Agenda(props: { chosen: Timetable; onPick: (slot: number, trigger: HTMLElement) => void }) {
+export function Agenda(props: { chosen: Timetable; onPick: (code: string, trigger: HTMLElement) => void }) {
   const names = useNames();
   const day = (d: number) =>
     props.chosen
@@ -13,11 +13,12 @@ export function Agenda(props: { chosen: Timetable; onPick: (slot: number, trigge
 
   return (
     <div class="agenda">
+      <h2>{t().byDay}</h2>
       <For each={[0, 1, 2, 3, 4, 5, 6]}>
         {(d) => (
           <Show when={day(d).length}>
             <section>
-              <h2>{t().day[d]}</h2>
+              <h3>{t().day[d]}</h3>
               <div class="lessons">
                 <For each={day(d)}>
                   {(item, i) => {
@@ -27,7 +28,7 @@ export function Agenda(props: { chosen: Timetable; onPick: (slot: number, trigge
                         <Show when={gap() >= 60}>
                           <p class="gap">{inHours(gap())} {t().hours} {t().break}</p>
                         </Show>
-                        <button class="lesson tone" style={tone(item.slot)} onClick={(e) => props.onPick(item.slot, e.currentTarget)}>
+                        <button class="lesson cloth" style={names.cloth(item.slot)} onClick={(e) => props.onPick(item.option.code, e.currentTarget)}>
                           <span>
                             <time>{clock(item.m[1])}</time>
                             <time>{clock(item.m[2])}</time>

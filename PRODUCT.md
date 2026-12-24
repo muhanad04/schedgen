@@ -15,7 +15,7 @@ An empty room finder comes later.
 
 ## Brand Commitments
 
-Professional and plain rather than beautiful. Not an official SQU service and must not look like one.
+Beautiful and calm on screen, sober on paper. Not an official SQU service and must not look like one.
 
 ## Accessibility & Inclusion
 

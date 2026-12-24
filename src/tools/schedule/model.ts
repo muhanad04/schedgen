@@ -96,3 +96,19 @@ export function times(section: Section): [time: string, days: number[]][] {
   }
   return [...found];
 }
+
+/**
+ * Which cloth each course wears: course code -> place in the list of cloths. A course keeps its own
+ * while others come and go, alternatives share one, and a new course takes the first that is free.
+ */
+export function dress(slots: string[][], before: Record<string, number>): Record<string, number> {
+  const taken = new Set(slots.flat().map((code) => before[code]));
+  const worn: Record<string, number> = {};
+  for (const slot of slots) {
+    let cloth = slot.map((code) => before[code]).find((n) => n !== undefined);
+    for (let free = 0; cloth === undefined; free++) if (!taken.has(free)) cloth = free;
+    taken.add(cloth);
+    for (const code of slot) worn[code] = cloth;
+  }
+  return worn;
+}
